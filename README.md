@@ -59,7 +59,7 @@ Variables principales (détail dans `.env.example`) :
 docker compose up -d
 ```
 
-Vérifier que le conteneur tourne avec `docker ps` (le conteneur `isen_hsi_mongo` doit être "Up").
+Vérifier que le conteneur tourne avec `docker ps` (le conteneur `spectralab_mongo` doit être "Up").
 
 ### 6. Créer le compte administrateur (une seule fois)
 

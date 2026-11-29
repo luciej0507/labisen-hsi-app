@@ -9,7 +9,7 @@
 
 
 # Paramètres à modifier si besoin
-CONTENEUR="isen_hsi_mongo"
+CONTENEUR="spectralab_mongo"
 BASE="labisen_hsi_app"
 DOSSIER="./dump_mongo"
 

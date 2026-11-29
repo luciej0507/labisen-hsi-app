@@ -1,21 +1,92 @@
-# Lance une instance MongoDB locale pour le développement.
+# Lance MongoDB, MLflow et l'application Streamlit.
 #
-# Démarrer :   docker compose up -d
-# Arrêter :    docker compose down
-# Voir les logs : docker compose logs -f mongo
+# Démarrer :        docker compose up -d --build
+# Arrêter :         docker compose down
+# Voir les logs :   docker compose logs -f streamlit
+#                   docker compose logs -f mongo
+#                   docker compose logs -f mlflow
 #
-# Les données sont conservées entre les redémarrages grâce au volume "mongo_data"
-# (elles ne sont perdues que si tu fais "docker compose down -v").
+# ATTENTION : ne jamais ajouter l'option -v à "docker compose down".
+# Elle supprimerait les volumes "mongo_data" et "mlflow_data", donc toutes les données.
 
 services:
+
+  # --- Base de données ---------------------------------------------------
   mongo:
     image: mongo:7
-    container_name: isen_hsi_mongo
+    container_name: spectralab_mongo
     restart: unless-stopped
     ports:
       - "127.0.0.1:27017:27017"
     volumes:
       - mongo_data:/data/db
+    # Test régulier pour savoir si Mongo est vraiment prêt à répondre.
+    # Streamlit attend que ce test réussisse avant de démarrer.
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # --- Application Streamlit ---------------------------------------------
+  streamlit:
+    # Construit l'image avec le Dockerfile qui est à la racine du projet
+    build: .
+    container_name: spectralab_streamlit
+    restart: unless-stopped
+    # Port du serveur : port du container
+    ports:
+      - "8501:8501"
+    # Charge les variables du fichier .env (MONGO_DB_NAME, etc.)
+    env_file:
+      - .env
+    # Ces valeurs passent avant celles du .env.
+    # Dans le réseau Docker, Mongo s'appelle "mongo" (et non "localhost").
+    environment:
+      MONGO_URI: mongodb://mongo:27017
+      # MLflow est un container à part : l'application ne le démarre pas
+      MLFLOW_DEMARRAGE_AUTO: "0"
+      MLFLOW_URL_INTERNE: http://mlflow:5000
+    # Attend que Mongo soit prêt avant de démarrer
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  # --- Serveur MLflow ----------------------------------------------------
+  mlflow:
+    build: ./docker/mlflow
+    container_name: spectralab_mlflow
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    # La base MLflow et les artefacts (modèles, checkpoints) sont gardés dans
+    # le volume "mlflow_data", donc conservés quand le container est recréé.
+    volumes:
+      - mlflow_data:/mlflow
+    environment:
+      # Hôtes autorisés à parler à MLflow (en-tête "Host" de la requête).
+      # Par défaut, MLflow n'accepte que localhost et les IP privées : le nom
+      # "mlflow" (utilisé par le worker) serait refusé.
+      # Remplace "gpu3" par le nom de ton serveur si besoin.
+      MLFLOW_SERVER_ALLOWED_HOSTS: "mlflow:*,localhost:*,127.0.0.1:*,gpu3:*,10.*"
+      # Adresses de navigateur autorisées à appeler l'API de MLflow.
+      # Sans cela, l'interface affiche "Request error INTERNAL_ERROR".
+      MLFLOW_SERVER_CORS_ALLOWED_ORIGINS: "${MLFLOW_URL_PUBLIQUE:-http://localhost:5000},http://localhost:5000,http://mlflow:5000"
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --artifacts-destination /mlflow/mlartifacts
+    # Test régulier pour savoir si MLflow répond
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
 
 volumes:
   mongo_data:
+  mlflow_data:
