@@ -1,89 +1,153 @@
 # Application HSI (ISEN / LabISEN)
 
+Application web pour gérer des datasets hyperspectraux et lancer des entraînements.
+Elle fonctionne avec Docker : une seule commande démarre tout.
+
+## Comment ça marche
+
+L'application est composée de quatre parties, appelées "containers" :
+
+| Container | À quoi il sert |
+|---|---|
+| `spectralab_streamlit` | Le site web (http://localhost:8501) |
+| `spectralab_worker` | Fait les calculs lourds (patching, entraînement) avec les GPU |
+| `spectralab_mlflow` | Garde l'historique des entraînements (http://localhost:5000) |
+| `spectralab_mongo` | La base de données (comptes, liste des calculs à faire) |
+
+Le site ne fait aucun calcul : il dépose une demande dans la base. Le worker la lit et lance le calcul.
+
 ## Prérequis
 
-- Python 3.10 ou plus récent
-- Docker et Docker Compose (pour MongoDB)
+- Docker et Docker Compose
+- Pour utiliser les GPU : le NVIDIA Container Toolkit. Pour vérifier qu'il fonctionne : `docker run --rm --gpus all ubuntu nvidia-smi` doit afficher les GPU.
 
 ## Installation
 
-### 1. Cloner le dépôt
+### 1. Récupérer le code
 
 ```bash
 git clone https://github.com/luciej0507/labisen-hsi-app.git
 cd labisen-hsi-app
 ```
 
-### 2. Créer et activer l'environnement virtuel
-
-```bash
-python -m venv .venv
-
-# Linux, Mac ou WSL
-source .venv/bin/activate
-
-# Windows (PowerShell)
-.venv\Scripts\activate
-```
-
-### 3. Installer les dépendances
-
-```bash
-# Pour le développement (inclut les outils de test)
-pip install -r requirements-dev.txt
-
-# Pour la production
-pip install -r requirements.txt
-```
-
-### 4. Configurer les variables d'environnement
-
-Copier le modèle puis adapter les valeurs :
+### 2. Configurer le fichier `.env`
 
 ```bash
 cp .env.example .env
 ```
 
-Variables principales (détail dans `.env.example`) :
+Puis ouvrir `.env` et renseigner ces quatre lignes :
 
-- `MONGO_URI` et `MONGO_DB_NAME` : connexion à MongoDB.
-- `DATASETS_PATH` : dossier du serveur qui contient les datasets (chemin absolu). L'application tourne sur le serveur et lit directement ce dossier.
-- `MLFLOW_URL_INTERNE` : adresse de MLflow utilisée par le worker.
-- `MLFLOW_URL_PUBLIQUE` : adresse de MLflow ouverte dans le navigateur (lien affiché dans l'interface). À remplacer par l'adresse du serveur.
-- `MLFLOW_DEMARRAGE_AUTO` : `1` pour que le worker démarre MLflow, `0` si MLflow est lancé à part.
-- `DOSSIER_DONNEES_APP` (facultatif) : dossier des fichiers de suivi du patching et des entraînements, vu à la fois par l'application et par le worker.
+- `MONGO_DB_NAME` : le nom de la base de données.
+- `DATASETS_PATH` : le dossier du serveur qui contient les datasets.
+- `DONNEES_APP_PATH` : le dossier du projet sur le serveur (celui qui contient `entrainements/` et `suivi_patching/`).
+- `MLFLOW_URL_PUBLIQUE` : l'adresse de MLflow ouverte dans le navigateur, par exemple `http://nom-du-serveur:5000`.
 
-### 5. Lancer MongoDB
+Les autres lignes du fichier sont déjà réglées par Docker, il n'y a rien à faire.
+
+### 3. Démarrer
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 ```
 
-Vérifier que le conteneur tourne avec `docker ps` (le conteneur `spectralab_mongo` doit être "Up").
+La première fois, c'est long (plusieurs Go à télécharger). Ensuite, c'est rapide.
 
-### 6. Créer le compte administrateur (une seule fois)
+Pour vérifier que tout tourne :
 
 ```bash
+docker compose ps
+```
+
+Les quatre containers doivent être "Up" (et `mongo` et `mlflow` "healthy").
+
+### 4. Créer le compte administrateur (une seule fois)
+
+```bash
+docker compose exec streamlit python scripts/init_admin.py
+```
+
+Le script demande un nom d'utilisateur et un mot de passe.
+
+### 5. Ouvrir le site
+
+Aller sur http://localhost:8501. Si le serveur est distant, remplacer `localhost` par le nom du serveur, ou utiliser une redirection de port SSH ou VS Code.
+
+## Commandes utiles
+
+```bash
+# Démarrer, ou appliquer un changement
+docker compose up -d --build
+
+# Voir l'état des containers
+docker compose ps
+
+# Lire les messages d'un container (Ctrl+C pour quitter)
+docker compose logs -f worker
+
+# Redémarrer un container
+docker compose restart streamlit
+
+# Tout arrêter (les données sont conservées)
+docker compose down
+```
+
+## À retenir
+
+- **Ne jamais écrire `docker compose down -v`** : cela supprime la base de données.
+- **Après une modification du code,** refaire `docker compose up -d --build`.
+- **Ne pas relancer le worker pendant un entraînement :** le calcul serait interrompu.
+- **Un seul worker à la fois.** Si un `python worker.py` tourne encore à la main, l'arrêter avant.
+- **Ne pas ajouter de ligne `user:` dans `docker-compose.yml`.** Docker fonctionne ici en mode "rootless" : les containers utilisent déjà les droits de la personne qui l'a lancé.
+
+## Sauvegarder la base de données
+
+```bash
+# À faire une seule fois
+chmod +x backup_mongo.sh restore_mongo.sh
+
+# Sauvegarder (crée le dossier dump_mongo)
+./backup_mongo.sh
+
+# Restaurer depuis dump_mongo
+./restore_mongo.sh
+```
+
+## Développer sur sa machine (sans Docker pour le code)
+
+On peut ne garder que la base de données dans Docker, et lancer le reste avec Python.
+
+```bash
+# 1. Environnement Python
+python -m venv .venv
+source .venv/bin/activate        # Windows : .venv\Scripts\activate
+pip install -r requirements-dev.txt
+
+# 2. Base de données seule
+docker compose up -d mongo
+
+# 3. Compte administrateur (une seule fois)
 python scripts/init_admin.py
-```
 
-Le script demande un nom d'utilisateur et un mot de passe. Si un admin existe déjà, il ne fait rien.
-
-### 7. Lancer l'application
-
-```bash
+# 4. Site
 streamlit run app.py
 ```
 
-L'application est alors disponible sur http://localhost:8501.
+Dans le `.env`, garder `MONGO_URI=mongodb://localhost:27017`.
 
-### 8. Lancer le worker (patching et entraînement)
-
-Les calculs lourds sont exécutés par un programme séparé, le worker, qui lit la file d'attente de jobs dans MongoDB. Il se lance sur la machine qui possède les GPU, avec les bibliothèques d'apprentissage :
+Pour lancer aussi le worker, sur une machine avec GPU :
 
 ```bash
 pip install -r requirements-ml.txt
 python worker.py
 ```
 
-Pour l'arrêter proprement : `Ctrl+C`.
+Pour lancer les tests :
+
+```bash
+python -m pytest -q --cov=modules
+```
+
+## Vérification automatique
+
+À chaque push sur GitHub, les tests sont lancés et les images Docker sont construites pour vérifier qu'elles fonctionnent. Le détail est dans `docs/ci.md`.
