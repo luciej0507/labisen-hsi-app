@@ -30,8 +30,8 @@ from lightning.pytorch.loggers import CSVLogger, MLFlowLogger
 
 from hsi_datamodule import HSIDataModule
 
-NOM_EXPERIENCE = "test_mlflow_streamlit_fastflow"
-NOM_MODELE_REGISTRY = "fastflow_streamlit"
+from modules.config import MLFLOW_NOM_MODELE_REGISTRY
+
 
 # Informations ajoutées à chaque écriture du statut : identifiants du run
 # MLflow (pour le lien dans Streamlit) et historique de la loss (pour la courbe)
@@ -44,6 +44,10 @@ def parse_args():
                         help="Dossier du run (contient config.json)")
     return parser.parse_args()
 
+def ecrire_journal(message: str):
+    """Écrit une ligne dans le journal, précédée de l'heure (ex. : [11:34:27] [INFO] ...)."""
+    heure = datetime.now().strftime("%H:%M:%S")
+    print(f"[{heure}] {message}", flush=True)
 
 def write_status(status_file: Path, **kwargs):
     """Écrit l'état courant de l'entraînement dans un fichier JSON lu par Streamlit."""
@@ -54,7 +58,7 @@ def write_status(status_file: Path, **kwargs):
         temporaire.write_text(json.dumps(payload))
         os.replace(temporaire, status_file)
     except Exception as e:
-        print(f"[WARN] Impossible d'écrire le status file : {e}", flush=True)
+        ecrire_journal(f"[WARN] Impossible d'écrire le status file : {e}")
 
 
 def preparer_csv(chemin, labels, racine_patches, sortie: Path) -> Path:
@@ -100,11 +104,11 @@ class EpochLogger(Callback):
         epoch = trainer.current_epoch + 1
         total = trainer.max_epochs
         if loss != "N/A":
-            print(f"[Epoch {epoch}/{total}] train_loss = {loss:.4f}", flush=True)
+            ecrire_journal(f"[Epoch {epoch}/{total}] train_loss = {loss:.4f}")
             loss_value = float(loss)
             INFOS_FIXES["historique_loss"].append(loss_value)
         else:
-            print(f"[Epoch {epoch}/{total}] train_loss = N/A", flush=True)
+            ecrire_journal(f"[Epoch {epoch}/{total}] train_loss = N/A")
             loss_value = None
 
         write_status(self.status_file, state="running", epoch=epoch,
@@ -127,9 +131,9 @@ class EpochLogger(Callback):
                         # (et donc la libération du GPU).
                         await_registration_for=10,
                     )
-                    print(f"[INFO] Nouveau meilleur modèle loggé dans MLflow (loss={current_best:.4f})", flush=True)
+                    ecrire_journal(f"[INFO] Nouveau meilleur modèle loggé dans MLflow (loss={current_best:.4f})")
                 except Exception as e:
-                    print(f"[WARN] Échec du log du meilleur modèle : {e}", flush=True)
+                    ecrire_journal(f"[WARN] Échec du log du meilleur modèle : {e}")
 
 
 def main():
@@ -146,7 +150,7 @@ def main():
         generaux = config["parametres_generaux"]
 
         # --- CSV : on ne garde que les labels retenus (0 en non supervisé) ---
-        print("[INFO] Préparation des CSV...", flush=True)
+        ecrire_journal("[INFO] Préparation des CSV...")
         dossier_csv = dossier / "csv"
         dossier_csv.mkdir(exist_ok=True)
         labels = config["labels_retenus"]
@@ -171,12 +175,29 @@ def main():
         # --- MLflow : un seul run, ouvert avant l'entraînement ---
         # Ce run est utilisé à la fois par Lightning (métriques, hyperparamètres)
         # et par les appels mlflow.pytorch.log_model() dans EpochLogger.
+
+        # Un experiment par dataset : on prend le nom du dossier du dataset
+        nom_experience = Path(config["dataset"]).name
+        # Utilisateur qui a lancé l'entraînement (transmis par le worker)
+        utilisateur = config.get("utilisateur", "inconnu")
+        # Nom du run : modèle, utilisateur, date et heure
+        date_heure = datetime.now().strftime("%Y%m%d_%H%M")
+        nom_run = f"{config['modele'].lower()}_{utilisateur}_{date_heure}"
+
+        # Tags qui permettent de filtrer les runs dans MLflow
+        tags = {
+            "utilisateur": utilisateur,
+            "modele": config["modele"],
+            "dataset": nom_experience,
+        }
+
         mlflow.set_tracking_uri(config["mlflow_uri"])
-        mlflow.set_experiment(NOM_EXPERIENCE)
+        mlflow.set_experiment(nom_experience)
         mlflow_logger = MLFlowLogger(
-            experiment_name=NOM_EXPERIENCE,
+            experiment_name=nom_experience,
             tracking_uri=config["mlflow_uri"],
-            run_name=f"fastflow_{datetime.now().strftime('%Y%m%d_%H%M')}",
+            run_name=nom_run,
+            tags=tags,
         )
         mlflow.start_run(run_id=mlflow_logger.run_id)
 
@@ -189,7 +210,7 @@ def main():
         write_status(status_file, state="starting")
 
         # --- DataModule ---
-        print("[INFO] Chargement des datasets...", flush=True)
+        ecrire_journal("[INFO] Chargement des datasets...")
         datamodule = HSIDataModule(
             train_csv=train_csv,
             test_csv=test_csv,
@@ -199,7 +220,7 @@ def main():
         )
 
         # --- Modèle : les hyperparamètres choisis dans l'application ---
-        print("[INFO] Chargement du modèle FastFlow...", flush=True)
+        ecrire_journal("[INFO] Chargement du modèle FastFlow...")
         model = Fastflow(**hyperparametres, visualizer=False)
         model.evaluator = Evaluator(val_metrics=[], test_metrics=[])
 
@@ -222,7 +243,7 @@ def main():
             callbacks=[
                 checkpoint_callback,
                 EpochLogger(status_file, generaux["epochs"], checkpoint_callback,
-                            mlflow_logger, registered_model_name=NOM_MODELE_REGISTRY),
+                            mlflow_logger, registered_model_name=MLFLOW_NOM_MODELE_REGISTRY),
             ],
             limit_val_batches=1.0 if generaux["validation"] else 0,
             enable_progress_bar=False,  # garde le journal lisible dans Streamlit
@@ -242,14 +263,14 @@ def main():
         mlflow_logger.experiment.log_artifact(mlflow_logger.run_id, str(dossier / "config.json"))
 
         # --- Entraînement ---
-        print(f"[INFO] Démarrage de l'entraînement : {datetime.now().strftime('%d/%m/%Y à %H:%M:%S')}", flush=True)
+        ecrire_journal("[INFO] Démarrage de l'entraînement")
         engine.fit(model=model, datamodule=datamodule)
-        print(f"[INFO] Entraînement terminé avec succès ! {datetime.now().strftime('%d/%m/%Y à %H:%M:%S')}", flush=True)
+        ecrire_journal("[INFO] Entraînement terminé avec succès !")
 
         best_ckpt = checkpoint_callback.best_model_path
         if best_ckpt:
             mlflow_logger.experiment.log_artifact(mlflow_logger.run_id, best_ckpt)
-            print(f"[INFO] Checkpoint loggé dans MLflow : {best_ckpt}", flush=True)
+            ecrire_journal(f"[INFO] Checkpoint loggé dans MLflow : {best_ckpt}")
 
         mlflow_logger.finalize("success")
         write_status(status_file, state="done", epoch=generaux["epochs"],
@@ -257,8 +278,20 @@ def main():
                      loss=(INFOS_FIXES["historique_loss"] or [None])[-1])
 
     except Exception as e:
-        print(f"[ERREUR] Problème pendant l'entraînement : {e}", flush=True)
-        write_status(status_file, state="error", message=str(e))
+        ecrire_journal(f"[ERREUR] {type(e).__name__} : {e}")
+        # Époque et loss atteintes avant l'arrêt, pour que Streamlit les affiche
+        # (le nombre de valeurs de l'historique est le nombre d'époques terminées)
+        historique = INFOS_FIXES.get("historique_loss", [])
+        total_epochs = config.get("parametres_generaux", {}).get("epochs")
+        write_status(
+            status_file,
+            state="error",
+            message=str(e),
+            epoch=len(historique),
+            total_epochs=total_epochs,
+            loss=historique[-1] if historique else None,
+        )
+
         # Clôturer le run (statut FAILED) pour ne pas laisser un run "orphelin"
         # affiché comme actif dans l'UI MLflow
         try:

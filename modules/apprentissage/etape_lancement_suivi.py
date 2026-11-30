@@ -11,10 +11,9 @@ ui/apprentissage/etape4_lancement.py. Le lancement et l'arrêt de
 l'entraînement sont dans gestion_entrainement.py.
 """
 
-import subprocess
-
+from modules import etat_gpus
 from modules.apprentissage.etape_parametrage import TITRES_BLOCS, TYPES_APPRENTISSAGE
-from modules.apprentissage.gestion_entrainement import MLFLOW_URI
+from modules.config import MLFLOW_URL_PUBLIQUE
 
 # Titre du bloc de choix du GPU
 TITRE_BLOC_GPU = "Choix du GPU"
@@ -27,35 +26,22 @@ ETATS_ACTIFS = ("demarrage", "en_cours")
 # GPU
 # ---------------------------------------------------------------------------
 
-def lire_gpus() -> list:
+def lire_etat_gpus() -> dict:
     """
-    Renvoie l'état des GPU de l'ordinateur, lu avec nvidia-smi.
+    Renvoie l'état des GPU du serveur, tel que le worker l'a publié dans MongoDB.
 
-    La mémoire est exprimée en Go. La liste est vide si aucun GPU n'est
-    détecté (nvidia-smi absent ou en erreur).
+    L'application ne lance pas nvidia-smi elle-même : elle peut tourner sur
+    une machine sans GPU. C'est le worker qui relève l'état des GPU (voir
+    modules/etat_gpus.py).
+
+    Dictionnaire renvoyé :
+        gpus         : liste des GPU, avec la mémoire en Go et la température
+                    en °C (vide si aucun GPU n'est détecté ou si le worker
+                    est arrêté)
+        worker_actif : False si le worker ne publie plus rien
+        age_secondes : ancienneté du relevé, en secondes (None s'il n'y en a pas)
     """
-    try:
-        sortie = subprocess.run(
-            [
-                "nvidia-smi",
-                "--query-gpu=index,utilization.gpu,memory.used,memory.total",
-                "--format=csv,noheader,nounits",
-            ],
-            capture_output=True, text=True, timeout=10, check=True,
-        ).stdout
-
-        gpus = []
-        for ligne in sortie.strip().splitlines():
-            index, utilisation, utilisee, totale = [v.strip() for v in ligne.split(",")]
-            gpus.append({
-                "index": int(index),
-                "utilisation": int(utilisation),
-                "memoire_utilisee": round(float(utilisee) / 1024, 1),  # Mo -> Go
-                "memoire_totale": round(float(totale) / 1024, 1),
-            })
-        return gpus
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return []
+    return etat_gpus.lire_etat_gpus(etat_gpus.get_etat_worker_collection())
 
 
 def lignes_gpus(gpus: list) -> list:
@@ -66,6 +52,8 @@ def lignes_gpus(gpus: list) -> list:
             "Utilisation (%)": g["utilisation"],
             "Mémoire utilisée (Go)": g["memoire_utilisee"],
             "Mémoire totale (Go)": g["memoire_totale"],
+            # None si le GPU ne communique pas sa température
+            "Température (°C)": g.get("temperature"),
         }
         for g in gpus
     ]
@@ -131,7 +119,8 @@ def etat_du_run(run: dict) -> str:
     Renvoie l'état d'un entraînement : demarrage, en_cours, termine, arrete ou erreur.
 
     Si le processus a disparu sans écrire d'état final (plantage, arrêt
-    depuis le terminal), l'entraînement est considéré en erreur.
+    depuis le terminal), l'entraînement est considéré en erreur, sauf si
+    l'utilisateur avait demandé l'arrêt : dans ce cas il est considéré arrêté.
     """
     etat = run["statut"].get("state")
     if etat == "done":
@@ -139,14 +128,23 @@ def etat_du_run(run: dict) -> str:
     if etat == "stopped":
         return "arrete"
     if etat == "error" or not run["vivant"]:
+        # Un arrêt demandé par l'utilisateur fait planter le script, mais
+        # ce n'est pas une vraie erreur
+        if run["arret_demande"]:
+            return "arrete"
         return "erreur"
     return "en_cours" if etat == "running" else "demarrage"
 
 
 def url_mlflow(statut: dict) -> str:
-    """Renvoie le lien vers le run dans MLflow (ou vers l'accueil tant que le run n'existe pas)."""
+    """
+    Renvoie le lien vers le run dans MLflow (ou vers l'accueil tant que le run n'existe pas).
+
+    Le lien est ouvert par le navigateur de l'utilisateur : il utilise donc
+    l'adresse publique de MLflow (MLFLOW_URL_PUBLIQUE), pas l'adresse interne.
+    """
     run_id = statut.get("run_id")
     experience = statut.get("experiment_id")
     if run_id and experience:
-        return f"{MLFLOW_URI}/#/experiments/{experience}/runs/{run_id}"
-    return MLFLOW_URI
+        return f"{MLFLOW_URL_PUBLIQUE}/#/experiments/{experience}/runs/{run_id}"
+    return MLFLOW_URL_PUBLIQUE

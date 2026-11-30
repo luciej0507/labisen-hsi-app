@@ -49,3 +49,28 @@ jobs:
         with:
           name: rapport-couverture
           path: coverage.xml
+
+  # Deuxième job : vérifie que les images Docker se construisent.
+  # Il tourne en parallèle du job "tests".
+  docker:
+    runs-on: ubuntu-latest
+
+    steps:
+      # 1) Télécharge le code du dépôt sur la machine
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      # 2) Docker Compose lit un fichier .env, absent d'une machine vierge.
+      #    On le crée à partir du modèle (aucun secret dedans).
+      - name: Créer un .env à partir du modèle
+        run: cp .env.example .env
+
+      # 3) Vérifie que docker-compose.yml est valide (syntaxe, variables)
+      - name: Vérifier le fichier docker-compose.yml
+        run: docker compose config --quiet
+
+      # 4) Construit les images de l'application et de MLflow.
+      #    L'image du worker (torch, plusieurs Go) n'est pas construite ici :
+      #    elle est trop lourde pour cette machine.
+      - name: Construire les images
+        run: docker compose build streamlit mlflow

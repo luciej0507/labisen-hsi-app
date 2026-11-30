@@ -1,0 +1,33 @@
+# Mode développement : le dossier du projet est "branché" dans les containers.
+# Une modification du code est visible tout de suite, sans reconstruire l'image.
+#
+# Ce fichier complète docker-compose.yml, il ne le remplace pas.
+#
+# Démarrer en mode développement :
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+#
+# Revenir au mode normal (code copié dans l'image) :
+#   docker compose up -d --build
+#
+# ATTENTION : passer d'un mode à l'autre recrée les containers streamlit et
+# worker. Ne le fais pas pendant un entraînement : le calcul serait interrompu.
+
+services:
+
+  streamlit:
+    # Branche le dossier du projet (le point) sur /app dans le container.
+    # Les volumes déjà définis dans docker-compose.yml sont conservés.
+    volumes:
+      - .:/app
+    environment:
+      # Streamlit se recharge tout seul quand un fichier est enregistré
+      STREAMLIT_SERVER_RUN_ON_SAVE: "true"
+      # Si le rechargement ne se déclenche pas, décommente la ligne suivante
+      # (Streamlit surveille alors les fichiers par interrogation régulière).
+      # STREAMLIT_SERVER_FILE_WATCHER_TYPE: poll
+
+  worker:
+    # Même chose pour le worker. Il lit le code une seule fois au démarrage :
+    # après une modification, lancer "docker compose restart worker".
+    volumes:
+      - .:/app

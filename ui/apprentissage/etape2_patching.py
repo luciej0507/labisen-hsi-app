@@ -27,6 +27,7 @@ from modules.apprentissage.etape_patching import (
     splits_restants_formats,
     trouver_version,
     version_utilisable,
+    worker_actif,
 )
 from modules.apprentissage.formats import formater_nombre
 from ui.apprentissage import etat
@@ -207,7 +208,7 @@ def section_apercu(dimensions, versions, formats, splits):
     col2.metric("Patches estimés", formater_nombre(apercu["total_patches"]))
 
     if apercu["nb_cubes"] == 0:
-        st.info("Aucun cube trouvé dans le ou les splits choisis (ou serveur injoignable).")
+        st.info("Aucun cube trouvé dans le ou les splits choisis.")
     else:
         st.caption(
             "Par format : "
@@ -268,6 +269,15 @@ def fragment_suivi(chemin_dataset):
     fraction = faits / total if total else 0.0
     texte = f"{faits}/{total} cubes" if total else "Préparation en cours..."
 
+    # Patching en attente : si le worker ne répond pas, personne ne le démarrera
+    if suivi["en_attente"] and not worker_actif():
+        texte = "En attente du worker..."
+        st.warning(
+            "Le worker ne répond pas : le patching n'a pas démarré. Il "
+            "démarrera dès que le worker sera lancé (« python worker.py »). "
+            "Vous pouvez aussi l'annuler."
+        )
+
     st.markdown(f"Format(s) : **{suivi['format'] or '...'}**")
     st.progress(fraction, text=texte)
     if suivi["cube_courant"]:
@@ -320,6 +330,13 @@ def section_lancement(chemin_dataset, splits, formats, full_width, apercu, job_a
             "Un patching est déjà en cours pour ce dataset : "
             "attendez sa fin ou annulez-le ci-dessus."
         )
+    elif not worker_actif():
+        # On prévient, mais on laisse lancer : le job attend dans la file
+        st.warning(
+            "Le worker ne répond pas. Vous pouvez lancer le patching : il "
+            "restera en attente et démarrera dès que le worker sera lancé "
+            "(« python worker.py »)."
+        )
 
     # Désactivé s'il n'y a aucun cube à patcher, ou si un patching tourne déjà
     if not st.button(
@@ -331,8 +348,11 @@ def section_lancement(chemin_dataset, splits, formats, full_width, apercu, job_a
 
     try:
         noms_formats = [f["nom_catalogue"] for f in formats]
-        lancer_patching(chemin_dataset, splits, noms_formats, full_width)
-    except OSError as erreur:
+        lancer_patching(
+            chemin_dataset, splits, noms_formats, full_width,
+            utilisateur=st.session_state.get("username"),
+        )
+    except (OSError, RuntimeError) as erreur:
         st.error(f"Impossible de lancer le patching : {erreur}")
         return
 
@@ -356,11 +376,6 @@ def etape_patching():
     chemin_dataset = st.session_state[etat.DATASET]
     with st.spinner("Recherche des formats de patches disponibles..."):
         versions = versions_du_dataset(chemin_dataset)
-
-    # Serveur injoignable : on ne peut ni lister les formats ni lancer de patching
-    if versions is None:
-        st.warning("Serveur injoignable : impossible de lire les formats de patches disponibles.")
-        return
 
     # Avancement du patching (affiché en haut pour rester visible), puis le reste
     job_actif = section_suivi(chemin_dataset)

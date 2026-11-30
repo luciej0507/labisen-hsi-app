@@ -1,0 +1,23 @@
+# Fichiers et dossiers que Docker ne doit PAS copier dans l'image.
+# (Même idée que .gitignore, mais pour Docker.)
+
+# Secrets : le .env ne doit jamais être mis dans une image
+.env
+
+# Environnement virtuel et historique git (inutiles et lourds)
+.venv
+.git
+
+# Fichiers générés par Python et par les tests
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Données propres à chaque machine (elles seront dans des volumes Docker)
+dump_mongo/
+entrainements/
+suivi_patching/
+data/
