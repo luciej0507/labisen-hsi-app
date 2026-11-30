@@ -1,21 +1,150 @@
-# Lance une instance MongoDB locale pour le développement.
+# Lance MongoDB, MLflow, l'application Streamlit et le worker.
 #
-# Démarrer :   docker compose up -d
-# Arrêter :    docker compose down
-# Voir les logs : docker compose logs -f mongo
+# Démarrer :        docker compose up -d --build
+# Arrêter :         docker compose down
+# Voir les logs :   docker compose logs -f streamlit
+#                   docker compose logs -f worker
+#                   docker compose logs -f mlflow
+#                   docker compose logs -f mongo
 #
-# Les données sont conservées entre les redémarrages grâce au volume "mongo_data"
-# (elles ne sont perdues que si tu fais "docker compose down -v").
+# ATTENTION : ne jamais ajouter l'option -v à "docker compose down".
+# Elle supprimerait le volume "mongo_data", donc toute la base de données.
+#
+# Les variables ${...} sont lues dans le fichier .env (voir .env.example).
+#
+# Docker tourne ici en mode "rootless" : le "root" des containers correspond à
+# l'utilisateur qui a lancé Docker sur le serveur (ljouan). C'est donc lui qui
+# accède aux fichiers de /mnt/lslteam. Il ne faut pas ajouter de ligne
+# d'utilisateur (option "user") aux services.
 
 services:
+
+  # --- Base de données ---------------------------------------------------
   mongo:
     image: mongo:7
-    container_name: isen_hsi_mongo
+    container_name: spectralab_mongo
     restart: unless-stopped
     ports:
       - "127.0.0.1:27017:27017"
     volumes:
       - mongo_data:/data/db
+    # Test régulier pour savoir si Mongo est vraiment prêt à répondre.
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # --- Serveur MLflow ----------------------------------------------------
+  mlflow:
+    build: ./docker/mlflow
+    container_name: spectralab_mlflow
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    # La base MLflow et les artefacts sont dans le dossier "entrainements"
+    # du projet (même chemin que sur le serveur, donc anciens runs conservés).
+    volumes:
+      - ${DONNEES_APP_PATH:?DONNEES_APP_PATH manquant dans .env}/entrainements:${DONNEES_APP_PATH}/entrainements
+    environment:
+      # Hôtes autorisés à parler à MLflow (en-tête "Host" de la requête).
+      # Par défaut, MLflow n'accepte que localhost et les IP privées : le nom
+      # "mlflow" (utilisé par le worker) serait refusé.
+      # Remplace "gpu3" par le nom de ton serveur si besoin.
+      MLFLOW_SERVER_ALLOWED_HOSTS: "mlflow:*,localhost:*,127.0.0.1:*,gpu3:*,10.*"
+      # Adresses de navigateur autorisées à appeler l'API de MLflow.
+      # Sans cela, l'interface affiche "Request error INTERNAL_ERROR".
+      MLFLOW_SERVER_CORS_ALLOWED_ORIGINS: "${MLFLOW_URL_PUBLIQUE:-http://localhost:5000},http://localhost:5000,http://mlflow:5000"
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri sqlite:///${DONNEES_APP_PATH}/entrainements/mlflow.db
+      --artifacts-destination ${DONNEES_APP_PATH}/entrainements/mlartifacts
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # --- Application Streamlit ---------------------------------------------
+  streamlit:
+    # Construit l'image "app" du Dockerfile
+    build:
+      context: .
+      target: app
+    container_name: spectralab_streamlit
+    restart: unless-stopped
+    ports:
+      - "8501:8501"
+    # Charge les variables du fichier .env (MONGO_DB_NAME, etc.)
+    env_file:
+      - .env
+    # Ces valeurs passent avant celles du .env.
+    # Dans le réseau Docker, Mongo s'appelle "mongo" (et non "localhost").
+    environment:
+      MONGO_URI: mongodb://mongo:27017
+      # MLflow est un container à part : l'application ne le démarre pas
+      MLFLOW_DEMARRAGE_AUTO: "0"
+      MLFLOW_URL_INTERNE: http://mlflow:5000
+      # Dossier qui contient entrainements/ et suivi_patching/
+      DOSSIER_DONNEES_APP: ${DONNEES_APP_PATH}
+    # Les dossiers sont montés au MÊME chemin que sur le serveur : les jobs
+    # enregistrent des chemins absolus dans Mongo, que le worker doit retrouver.
+    volumes:
+      - ${DATASETS_PATH:?DATASETS_PATH manquant dans .env}:${DATASETS_PATH}
+      - ${DONNEES_APP_PATH}/entrainements:${DONNEES_APP_PATH}/entrainements
+      - ${DONNEES_APP_PATH}/suivi_patching:${DONNEES_APP_PATH}/suivi_patching
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  # --- Worker (patching et entraînement) ---------------------------------
+  worker:
+    # Construit l'image "ml" du Dockerfile (avec torch, anomalib...)
+    build:
+      context: .
+      target: ml
+    container_name: spectralab_worker
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      MONGO_URI: mongodb://mongo:27017
+      MLFLOW_DEMARRAGE_AUTO: "0"
+      MLFLOW_URL_INTERNE: http://mlflow:5000
+      # Git n'est pas installé dans l'image : on masque l'avertissement de MLflow
+      GIT_PYTHON_REFRESH: quiet
+      DOSSIER_DONNEES_APP: ${DONNEES_APP_PATH}
+      # Rend visibles dans le container les GPU et la commande nvidia-smi
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - ${DATASETS_PATH}:${DATASETS_PATH}
+      - ${DONNEES_APP_PATH}/entrainements:${DONNEES_APP_PATH}/entrainements
+      - ${DONNEES_APP_PATH}/suivi_patching:${DONNEES_APP_PATH}/suivi_patching
+    # Accès aux GPU du serveur (nécessite le NVIDIA Container Toolkit)
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    # Mémoire partagée : 64 Mo par défaut dans Docker, trop peu pour les
+    # DataLoader de PyTorch (erreur "bus error"). On l'augmente.
+    shm_size: "8gb"
+    # Petit programme d'init qui nettoie les processus terminés
+    init: true
+    # Temps laissé au worker pour s'arrêter proprement (docker stop)
+    stop_grace_period: 30s
+    depends_on:
+      mongo:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
 
 volumes:
   mongo_data:
