@@ -124,7 +124,7 @@ def test_executer_calcul_enregistre_le_seuil(monkeypatch, faux_mlflow):
         progression(5, 5)
         return np.array([0.1, 0.2, 0.3, 0.8, 0.9]), np.array([0, 0, 0, 1, 1])
 
-    monkeypatch.setattr(inference, "scores_dataset", faux_scores)
+    monkeypatch.setattr(seuils, "scores_dataset", faux_scores)
     seuils._calculs["run1"] = {"etat": "en cours", "traites": 0, "total": None,
                                "debut": 0, "fin": None, "message": None}
 
@@ -140,7 +140,7 @@ def test_executer_calcul_erreur(monkeypatch, faux_mlflow):
     def echec(modele, csv, progression):
         raise RuntimeError("plus de mémoire GPU")
 
-    monkeypatch.setattr(inference, "scores_dataset", echec)
+    monkeypatch.setattr(seuils, "scores_dataset", echec)
     seuils._calculs["run1"] = {"etat": "en cours", "traites": 0, "total": None,
                                "debut": 0, "fin": None, "message": None}
 
