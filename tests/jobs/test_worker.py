@@ -411,3 +411,122 @@ def test_noter_arret_entrainement_met_status_a_stopped(tmp_path):
 def test_noter_arret_entrainement_sans_dossier_ne_fait_rien():
     """Un job sans dossier de run (lancement raté) ne provoque pas d'erreur."""
     worker.noter_arret_entrainement({})
+
+# ---------------------------------------------------------------------------
+# Évaluation d'un modèle
+# ---------------------------------------------------------------------------
+
+def job_evaluation(jobs, **options):
+    """Crée un job d'évaluation (étape seuil) avec des paramètres plausibles."""
+    parametres = {"run_id": "run1", "etape": "seuil", "fraction_test": 100}
+    return file_jobs.creer_job(
+        jobs, file_jobs.TYPE_EVALUATION, parametres, cle="run1/seuil", **options
+    )
+
+
+def test_environnement_pour_gpu_ne_montre_qu_un_gpu():
+    """Le script ne voit que le GPU choisi, numéroté comme dans nvidia-smi."""
+    environnement = worker.environnement_pour_gpu(3)
+
+    assert environnement["CUDA_VISIBLE_DEVICES"] == "3"
+    assert environnement["CUDA_DEVICE_ORDER"] == "PCI_BUS_ID"
+    # La racine du projet est dans PYTHONPATH : le script peut importer "modules..."
+    assert str(worker.RACINE_PROJET) in environnement["PYTHONPATH"].split(os.pathsep)
+
+
+def test_lancer_evaluation_job_prepare_le_dossier(jobs, monkeypatch, tmp_path):
+    """Le dossier reçoit config.json et status.json, et le script ne voit que le GPU choisi."""
+    appels = []
+
+    def faux_lancer_processus(commande, fichier_journal, environnement=None):
+        appels.append({"commande": commande, "journal": fichier_journal, "environnement": environnement})
+        return SimpleNamespace(pid=999)
+
+    monkeypatch.setattr(worker, "lancer_processus", faux_lancer_processus)
+    monkeypatch.setattr(worker, "demarrer_mlflow", lambda: None)
+    monkeypatch.setattr(worker, "DOSSIER_EVALUATIONS", tmp_path / "evaluations")
+    (tmp_path / "evaluations").mkdir()
+
+    job_id = job_evaluation(jobs, gpu=2, utilisateur="alice")
+
+    processus, infos = worker.lancer_evaluation_job(file_jobs.lire_job(jobs, job_id))
+
+    # Le script d'évaluation est lancé avec le dossier du job et le bon GPU
+    assert appels[0]["commande"][1] == str(worker.SCRIPT_EVALUATION)
+    assert appels[0]["commande"][-2:] == ["--dossier", infos["dossier"]]
+    assert appels[0]["environnement"]["CUDA_VISIBLE_DEVICES"] == "2"
+
+    # Le nom du dossier contient l'étape
+    dossier = tmp_path / "evaluations" / os.path.basename(infos["dossier"])
+    assert dossier.name.endswith("_seuil")
+
+    # Les fichiers lus par le script sont écrits
+    config = worker.lire_json(dossier / "config.json")
+    assert config["run_id"] == "run1"
+    assert config["etape"] == "seuil"
+    assert config["fraction_test"] == 100
+    assert config["gpu"] == 2
+    assert config["utilisateur"] == "alice"
+    assert worker.lire_json(dossier / "status.json")["state"] == "starting"
+    assert infos["journal"].endswith("eval.log")
+
+
+def test_lancer_evaluation_job_sans_gpu_est_refuse(jobs):
+    """Sans GPU choisi, le lancement est refusé avec un message clair."""
+    job_id = job_evaluation(jobs)
+
+    with pytest.raises(ValueError, match="GPU"):
+        worker.lancer_evaluation_job(file_jobs.lire_job(jobs, job_id))
+
+
+def test_un_job_d_evaluation_sans_gpu_donne_un_job_en_erreur(jobs):
+    """Le worker note l'erreur dans le job au lieu de s'arrêter."""
+    job_id = job_evaluation(jobs)
+
+    worker.traiter_un_job(jobs)
+
+    job = file_jobs.lire_job(jobs, job_id)
+    assert job["etat"] == file_jobs.ERREUR
+    assert "GPU" in job["message"]
+
+
+def test_un_job_d_evaluation_qui_reussit_est_termine(jobs, monkeypatch, tmp_path):
+    """Le worker lance l'évaluation, attend la fin du script, et note le job "termine"."""
+    monkeypatch.setattr(worker, "lancer_evaluation_job", faux_lancement("pass", tmp_path))
+    job_id = job_evaluation(jobs, gpu=0)
+
+    assert worker.traiter_un_job(jobs) is True
+
+    job = file_jobs.lire_job(jobs, job_id)
+    assert job["etat"] == file_jobs.TERMINE
+    assert job["journal"].endswith("faux.log")
+
+
+def test_un_arret_demande_note_stopped_dans_l_evaluation(jobs, monkeypatch, tmp_path):
+    """Après un arrêt, le job est "annule" et status.json de l'évaluation indique "stopped"."""
+    dossier = tmp_path / "evaluation"
+    dossier.mkdir()
+    worker.ecrire_json(dossier / "status.json", {"state": "running", "traites": 120})
+
+    def lancer(job):
+        processus = worker.lancer_processus(
+            [sys.executable, "-c", "import time; time.sleep(30)"], tmp_path / "faux.log"
+        )
+        return processus, {"dossier": str(dossier)}
+
+    monkeypatch.setattr(worker, "lancer_evaluation_job", lancer)
+    job_id = job_evaluation(jobs, gpu=0)
+    # La demande d'arrêt est déjà posée : le worker arrête le script au premier tour
+    jobs.update_one({"_id": job_id}, {"$set": {"arret_demande": True}})
+
+    worker.traiter_un_job(jobs)
+
+    assert file_jobs.lire_job(jobs, job_id)["etat"] == file_jobs.ANNULE
+    statut = worker.lire_json(dossier / "status.json")
+    assert statut["state"] == "stopped"
+    assert statut["traites"] == 120
+
+
+def test_noter_arret_evaluation_sans_dossier_ne_fait_rien():
+    """Un job sans dossier (lancement raté) ne provoque pas d'erreur."""
+    worker.noter_arret_evaluation({})

@@ -1,8 +1,8 @@
 """
 modules/jobs.py
 
-File d'attente des traitements lourds (patching et entraînement), stockée
-dans la collection MongoDB "jobs".
+File d'attente des traitements lourds (patching, entraînement et évaluation
+d'un modèle), stockée dans la collection MongoDB "jobs".
 
 Principe : l'application Streamlit ne lance plus aucun calcul. Elle dépose
 une demande (un "job") dans cette collection. Un programme séparé, le
@@ -39,7 +39,8 @@ from modules.db_mongo import get_db
 # Types de job
 TYPE_PATCHING = "patching"
 TYPE_ENTRAINEMENT = "entrainement"
-TYPES = (TYPE_PATCHING, TYPE_ENTRAINEMENT)
+TYPE_EVALUATION = "evaluation"
+TYPES = (TYPE_PATCHING, TYPE_ENTRAINEMENT, TYPE_EVALUATION)
 
 # États d'un job (mêmes mots que ceux déjà utilisés par l'interface)
 EN_ATTENTE = "en attente"
@@ -93,7 +94,7 @@ def creer_job(jobs, type_job: str, parametres: dict, utilisateur=None, gpu=None,
     """
     Dépose une nouvelle demande dans la file d'attente et renvoie son identifiant.
 
-    type_job    : TYPE_PATCHING ou TYPE_ENTRAINEMENT
+    type_job    : TYPE_PATCHING, TYPE_ENTRAINEMENT ou TYPE_EVALUATION
     parametres  : tout ce dont le worker a besoin pour lancer le calcul
                   (dictionnaire simple : textes, nombres, listes)
     utilisateur : nom de l'utilisateur qui a lancé la demande (facultatif)
@@ -139,16 +140,20 @@ def lire_job(jobs, job_id) -> Optional[dict]:
     return jobs.find_one({"_id": identifiant})
 
 
-def dernier_job(jobs, type_job: str, cle=None) -> Optional[dict]:
+def dernier_job(jobs, type_job: str, cle=None, etats=None) -> Optional[dict]:
     """
     Renvoie le job le plus récent d'un type, ou None s'il n'y en a pas.
 
     Si "cle" est donnée (par exemple le chemin d'un dataset), seuls les jobs
     de cette cible sont regardés.
+    Si "etats" est donné (par exemple (TERMINE,)), seuls les jobs dans l'un
+    de ces états sont regardés : on peut ainsi retrouver le dernier job réussi.
     """
     filtre = {"type": type_job}
     if cle is not None:
         filtre["cle"] = cle
+    if etats is not None:
+        filtre["etat"] = {"$in": list(etats)}
     return jobs.find_one(filtre, sort=[("cree_le", DESCENDING), ("_id", DESCENDING)])
 
 

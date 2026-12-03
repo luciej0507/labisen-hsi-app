@@ -73,6 +73,39 @@ def test_dernier_job_renvoie_le_plus_recent_de_la_cible(jobs):
     assert file_jobs.dernier_job(jobs, file_jobs.TYPE_ENTRAINEMENT) is None
 
 
+def test_dernier_job_peut_se_limiter_a_certains_etats(jobs):
+    """Avec "etats", dernier_job renvoie le dernier job réussi, pas le dernier job tout court."""
+    reussi = nouveau_job(jobs, file_jobs.TYPE_EVALUATION, cle="run1/seuil")
+    file_jobs.terminer_job(jobs, reussi, file_jobs.TERMINE)
+    rate = nouveau_job(jobs, file_jobs.TYPE_EVALUATION, cle="run1/seuil")
+    file_jobs.terminer_job(jobs, rate, file_jobs.ERREUR)
+
+    dernier = file_jobs.dernier_job(jobs, file_jobs.TYPE_EVALUATION, "run1/seuil")
+    assert dernier["_id"] == rate
+
+    dernier_reussi = file_jobs.dernier_job(
+        jobs, file_jobs.TYPE_EVALUATION, "run1/seuil", etats=(file_jobs.TERMINE,)
+    )
+    assert dernier_reussi["_id"] == reussi
+
+    assert file_jobs.dernier_job(
+        jobs, file_jobs.TYPE_EVALUATION, "run1/seuil", etats=(file_jobs.ANNULE,)
+    ) is None
+
+
+def test_un_job_d_evaluation_peut_etre_cree(jobs):
+    """Le type "evaluation" est accepté, avec une clé et un GPU."""
+    job_id = file_jobs.creer_job(
+        jobs, file_jobs.TYPE_EVALUATION,
+        {"run_id": "run1", "etape": "seuil"}, gpu=1, cle="run1/seuil",
+    )
+
+    job = file_jobs.lire_job(jobs, job_id)
+    assert job["type"] == "evaluation"
+    assert job["cle"] == "run1/seuil"
+    assert job["etat"] == file_jobs.EN_ATTENTE
+
+
 def test_masquer_job_cache_un_job_fini(jobs):
     """Un job fini masqué n'est plus renvoyé par dernier_job_visible."""
     job_id = nouveau_job(jobs, cle="/data/avoine")
