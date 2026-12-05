@@ -117,8 +117,8 @@ def scores_dataset(modele, csv_absolu_path, progression=None, batch_size=128):
     from modules.apprentissage.entrainement.hsi_datamodule import HSIDataModule
 
     # Nombre de processus qui lisent les patches en parallèle.
-    # Modifiable avec API_NB_WORKERS dans le .env (voir docker-compose.yml).
-    nb_workers = int(os.getenv("API_NB_WORKERS", "4"))
+    # Modifiable avec EVALUATION_NB_WORKERS dans le .env (voir docker-compose.yml).
+    nb_workers = int(os.getenv("EVALUATION_NB_WORKERS", "4"))
 
     # Même préparation des données que dans les notebooks : on ne veut que le split "test"
     donnees = HSIDataModule(

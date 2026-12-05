@@ -64,7 +64,58 @@ def lire_seuil_stocke(run_id: str):
     Renvoie le seuil enregistré dans MLflow pour ce run (dictionnaire),
     ou None s'il n'a pas encore été calculé.
     """
-    metriques = lire_run(run_id).data.metrics
+    return lire_seuil_stocke_depuis(lire_run(run_id).data.metrics)
+
+
+def lire_evaluation_stockee(run_id: str) -> dict:
+    """
+    Renvoie tout ce que le worker a enregistré dans le run : le seuil et les
+    métriques du test.
+
+    Dictionnaire renvoyé :
+        run_id : l'identifiant du run
+        seuil  : seuil, f1, precision, rappel, auc (train) et seuil_degenere
+                 (True ou False), ou None si le seuil n'est pas calculé
+        test   : métriques du test (accuracy, f1, precision, rappel, auc, vp,
+                 fp, vn, fn), avec seuil_utilise, fraction (en %) et
+                 nb_patches, ou None si le test n'a pas été fait
+
+    Lève FileNotFoundError si le run n'existe pas.
+    """
+    run = lire_run(run_id)
+    metriques = run.data.metrics
+    tags = run.data.tags
+
+    # Le seuil
+    seuil = None
+    stocke = lire_seuil_stocke_depuis(metriques)
+    if stocke is not None:
+        seuil = {
+            **stocke,
+            "auc": metriques.get(METRIQUE_AUC_TRAIN),
+            "seuil_degenere": tags.get("seuil_degenere") == "oui",
+        }
+
+    # Le test : toutes les métriques qui commencent par "test_"
+    test = None
+    valeurs = {
+        nom[len(PREFIXE_TEST):]: valeur
+        for nom, valeur in metriques.items()
+        if nom.startswith(PREFIXE_TEST)
+    }
+    if valeurs:
+        test = {
+            **valeurs,
+            "seuil_utilise": _en_nombre(tags.get("test_seuil")),
+            "fraction": _en_nombre(tags.get("test_fraction")),
+            "nb_patches": _en_nombre(tags.get("test_nb_patches")),
+        }
+
+    return {"run_id": run_id, "seuil": seuil, "test": test}
+
+
+def lire_seuil_stocke_depuis(metriques: dict):
+    """Renvoie le seuil (comme lire_seuil_stocke) à partir des métriques déjà lues, ou None."""
     if METRIQUE_SEUIL not in metriques:
         return None
     return {
@@ -73,6 +124,14 @@ def lire_seuil_stocke(run_id: str):
         "precision": metriques.get(METRIQUE_PRECISION),
         "rappel": metriques.get(METRIQUE_RAPPEL),
     }
+
+
+def _en_nombre(texte):
+    """Transforme un tag MLflow (toujours du texte) en nombre. Renvoie None s'il est absent."""
+    if texte is None:
+        return None
+    nombre = float(texte)
+    return int(nombre) if nombre.is_integer() else nombre
 
 
 def preparer_csv(run_id: str, split: str, fraction=None):

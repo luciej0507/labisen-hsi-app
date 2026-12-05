@@ -97,7 +97,7 @@ services:
       mongo:
         condition: service_healthy
 
-  # --- Worker (patching et entraînement) ---------------------------------
+  # --- Worker (patching, entraînement et évaluation) ---------------------------------
   worker:
     # Construit l'image "ml" du Dockerfile (avec torch, anomalib...)
     build:
@@ -120,6 +120,9 @@ services:
       # Rend visibles dans le container les GPU et la commande nvidia-smi
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      # Nombre de processus qui lisent les patches en parallèle pendant le
+      # calcul du seuil et du test (page Inférence)
+      EVALUATION_NB_WORKERS: ${EVALUATION_NB_WORKERS:-4}
     volumes:
       - ${DATASETS_PATH}:${DATASETS_PATH}
       - ${DONNEES_APP_PATH}/entrainements:${DONNEES_APP_PATH}/entrainements
@@ -146,8 +149,11 @@ services:
         condition: service_healthy
 
   # --- API d'inférence (FastAPI) -----------------------------------------
-  # Charge un modèle MLflow et calcule le score d'anomalie des patches.
+  # Charge un modèle MLflow et calcule le score d'anomalie d'un patch.
   # Même image "ml" que le worker (elle contient torch et anomalib).
+  # L'API n'utilise aucun GPU : un patch à la fois se calcule sur le
+  # processeur, et les GPU restent libres pour le worker. Les calculs longs
+  # (seuil, test) sont faits par le worker.
   api:
     build:
       context: .
@@ -167,27 +173,11 @@ services:
       MLFLOW_URL_INTERNE: http://mlflow:5000
       GIT_PYTHON_REFRESH: quiet
       DOSSIER_DONNEES_APP: ${DONNEES_APP_PATH}
-      NVIDIA_VISIBLE_DEVICES: all
-      NVIDIA_DRIVER_CAPABILITIES: compute,utility
-      # GPU utilisé par l'API (indice vu avec nvidia-smi, 0 par défaut).
-      # Choisir un GPU libre : le worker utilise les autres pour l'entraînement.
-      CUDA_DEVICE_ORDER: PCI_BUS_ID
-      CUDA_VISIBLE_DEVICES: ${API_GPU:-0}
-      # Nombre de processus qui lisent les patches en parallèle
-      API_NB_WORKERS: ${API_NB_WORKERS:-4}
+      # Aucun GPU visible pour torch, même si le serveur en propose par défaut
+      CUDA_VISIBLE_DEVICES: ""
     # Les datasets sont seulement lus par l'API : montage en lecture seule
     volumes:
       - ${DATASETS_PATH}:${DATASETS_PATH}:ro
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [ gpu ]
-    # Mémoire partagée : nécessaire quand l'API lit beaucoup de patches
-    # (calcul du seuil), comme pour le worker.
-    shm_size: "8gb"
     init: true
     command: uvicorn api.main:app --host 0.0.0.0 --port 8000
     # Test régulier : l'API répond-elle sur /health ?

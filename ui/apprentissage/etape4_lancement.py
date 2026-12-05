@@ -234,9 +234,14 @@ def carte_gpu_entrainement(index_gpu):
 
 
 @st.fragment(run_every=INTERVALLE_GPUS)
-def section_serveur():
+def section_serveur(situation="lancement_entrainement", action="l'entraînement"):
     """
     Bloc de l'étape 4 : état des GPU en temps réel et choix d'un GPU.
+
+    Il est aussi utilisé par la page Inférence. Deux paramètres adaptent
+    les messages : situation (clé du message d'alerte quand le service de
+    calcul est arrêté) et action (ce qui sera lancé, "l'entraînement" ou
+    "le calcul", pour compléter les avertissements).
 
     C'est un fragment : il se rafraîchit tout seul toutes les INTERVALLE_GPUS
     secondes, sans recharger la page. Le GPU choisi est stocké dans
@@ -248,7 +253,7 @@ def section_serveur():
 
     if not releve["worker_actif"]:
         st.session_state[CLE_GPU] = None
-        afficher_alerte_service_arrete("lancement_entrainement")
+        afficher_alerte_service_arrete(situation)
         return
 
     if not gpus:
@@ -280,7 +285,7 @@ def section_serveur():
     if utilisation >= SEUIL_CHARGE:
         st.warning(
             f"Le GPU {choisi} est déjà utilisé à {utilisation} % : "
-            "l'entraînement risque d'être lent ou de manquer de mémoire."
+            f"{action} risque d'être lent ou de manquer de mémoire."
         )
         
     # Avertissement si le GPU choisi est trop chaud

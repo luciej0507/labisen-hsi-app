@@ -12,10 +12,12 @@ import pytest
 from modules.apprentissage.evaluation import mlflow_run
 
 
-def faux_run(metriques=None, parametres=None):
-    """Fabrique un faux run MLflow, avec ses métriques et ses paramètres."""
+def faux_run(metriques=None, parametres=None, tags=None):
+    """Fabrique un faux run MLflow, avec ses métriques, ses paramètres et ses tags."""
     return SimpleNamespace(
-        data=SimpleNamespace(metrics=metriques or {}, params=parametres or {})
+        data=SimpleNamespace(
+            metrics=metriques or {}, params=parametres or {}, tags=tags or {}
+        )
     )
 
 
@@ -70,6 +72,70 @@ def test_lire_seuil_stocke_sans_seuil(monkeypatch):
     """Un run sans seuil calculé donne None."""
     monkeypatch.setattr(mlflow_run, "lire_run", lambda run_id: faux_run())
     assert mlflow_run.lire_seuil_stocke("run1") is None
+
+
+def test_lire_evaluation_stockee_seuil_et_test(monkeypatch):
+    """Le seuil et le test sont lus dans le run, les tags (texte) sont remis en nombres."""
+    run = faux_run(
+        {"seuil_optimal": -0.42, "seuil_f1": 0.8, "seuil_precision": 0.7,
+         "seuil_rappel": 0.9, "seuil_auc": 0.95,
+         "test_accuracy": 0.91, "test_f1": 0.85, "test_auc": 0.97, "test_vp": 10.0},
+        tags={"seuil_degenere": "non", "test_seuil": "-0.42",
+              "test_fraction": "40", "test_nb_patches": "4500"},
+    )
+    monkeypatch.setattr(mlflow_run, "lire_run", lambda run_id: run)
+
+    resultat = mlflow_run.lire_evaluation_stockee("run1")
+
+    assert resultat["run_id"] == "run1"
+    assert resultat["seuil"] == {
+        "seuil": -0.42, "f1": 0.8, "precision": 0.7, "rappel": 0.9,
+        "auc": 0.95, "seuil_degenere": False,
+    }
+    assert resultat["test"] == {
+        "accuracy": 0.91, "f1": 0.85, "auc": 0.97, "vp": 10.0,
+        "seuil_utilise": -0.42, "fraction": 40, "nb_patches": 4500,
+    }
+
+
+def test_lire_evaluation_stockee_seuil_degenere(monkeypatch):
+    """Le tag seuil_degenere = "oui" devient True."""
+    run = faux_run({"seuil_optimal": -1.0}, tags={"seuil_degenere": "oui"})
+    monkeypatch.setattr(mlflow_run, "lire_run", lambda run_id: run)
+
+    assert mlflow_run.lire_evaluation_stockee("run1")["seuil"]["seuil_degenere"] is True
+
+
+def test_lire_evaluation_stockee_run_sans_evaluation(monkeypatch):
+    """Un run jamais évalué renvoie seuil et test à None."""
+    monkeypatch.setattr(mlflow_run, "lire_run", lambda run_id: faux_run({"loss": 0.3}))
+
+    assert mlflow_run.lire_evaluation_stockee("run1") == {
+        "run_id": "run1", "seuil": None, "test": None,
+    }
+
+
+def test_lire_evaluation_stockee_test_sans_seuil(monkeypatch):
+    """Le test peut exister sans seuil enregistré : chaque partie est indépendante."""
+    run = faux_run({"test_f1": 0.5}, tags={})
+    monkeypatch.setattr(mlflow_run, "lire_run", lambda run_id: run)
+
+    resultat = mlflow_run.lire_evaluation_stockee("run1")
+
+    assert resultat["seuil"] is None
+    assert resultat["test"]["f1"] == 0.5
+    assert resultat["test"]["fraction"] is None
+
+
+def test_lire_evaluation_stockee_run_introuvable(monkeypatch):
+    """Un run inconnu lève FileNotFoundError (l'API en fait une erreur 404)."""
+    def lecture(run_id):
+        raise FileNotFoundError("Run MLflow introuvable")
+
+    monkeypatch.setattr(mlflow_run, "lire_run", lecture)
+
+    with pytest.raises(FileNotFoundError):
+        mlflow_run.lire_evaluation_stockee("inconnu")
 
 
 def test_preparer_csv_train_parametre_manquant(monkeypatch):

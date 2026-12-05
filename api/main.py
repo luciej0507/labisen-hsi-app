@@ -3,7 +3,18 @@ api/main.py
 
 API d'inférence FastAPI : Streamlit envoie une demande (quel modèle, quel
 patch, quel seuil) et l'API répond avec le score et la carte d'anomalie.
-Elle sait aussi calculer le seuil optimisé d'un modèle (api/seuils.py).
+
+L'API ne fait que ce qui doit être instantané : le calcul d'un patch. Les
+calculs longs (seuil optimisé, test sur tout un CSV) sont faits par le worker,
+qui enregistre le résultat dans MLflow. L'API se contente de le lire.
+
+Trois routes :
+    GET  /health                   l'API répond-elle ?
+    POST /predire_patch            score, décision et carte d'anomalie d'un patch
+    GET  /evaluation/{run_id}      seuil et métriques du test enregistrés dans MLflow
+
+L'API tourne sur le processeur (sans GPU) : un seul patch à la fois, c'est
+assez rapide, et le GPU reste libre pour les entraînements.
 
 Lancer en local (depuis la racine du projet) :
     uvicorn api.main:app --reload --port 8000
@@ -15,7 +26,8 @@ La documentation interactive est générée automatiquement :
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from api import inference, seuils
+from api import inference
+from modules.apprentissage.evaluation import mlflow_run
 
 app = FastAPI(
     title="API d'inférence HSI",
@@ -58,11 +70,11 @@ def predire_patch(demande: DemandePatch):
         seuil = demande.seuil
         if seuil is None:
             # Pas de seuil donné : on prend celui enregistré avec le modèle
-            stocke = seuils.lire_seuil_stocke(demande.run_id)
+            stocke = mlflow_run.lire_seuil_stocke(demande.run_id)
             if stocke is None:
                 raise ValueError(
-                    "Aucun seuil pour ce modèle : donne un seuil, ou calcule-le "
-                    "d'abord avec POST /seuil/{run_id}/calculer."
+                    "Aucun seuil pour ce modèle : donnez un seuil, ou calculez-le "
+                    "d'abord depuis la page Inférence."
                 )
             seuil = stocke["seuil"]
 
@@ -83,29 +95,15 @@ def predire_patch(demande: DemandePatch):
         raise HTTPException(status_code=404, detail=str(erreur))
 
 
-@app.post("/seuil/{run_id}/calculer", status_code=202)
-def calculer_seuil(run_id: str):
+@app.get("/evaluation/{run_id}")
+def lire_evaluation(run_id: str):
     """
-    Lance le calcul du seuil optimisé du modèle, sur tout le CSV train du run.
+    Renvoie le seuil et les métriques du test enregistrés dans MLflow pour ce
+    modèle. Ils sont calculés par le worker (page Inférence).
 
-    Le calcul est long (environ 20 minutes pour 350 000 patches) : l'API répond
-    tout de suite, et on suit l'avancement avec GET /seuil/{run_id}.
+    "seuil" et "test" valent null tant que le calcul correspondant n'a pas été fait.
     """
     try:
-        return seuils.lancer_calcul(run_id)
-    except ValueError as erreur:
-        raise HTTPException(status_code=422, detail=str(erreur))
-    except FileNotFoundError as erreur:
-        raise HTTPException(status_code=404, detail=str(erreur))
-    except RuntimeError as erreur:
-        # Un autre calcul est déjà en cours
-        raise HTTPException(status_code=409, detail=str(erreur))
-
-
-@app.get("/seuil/{run_id}")
-def lire_seuil(run_id: str):
-    """Renvoie le seuil enregistré dans MLflow et l'avancement du calcul éventuel."""
-    try:
-        return seuils.lire_etat(run_id)
+        return mlflow_run.lire_evaluation_stockee(run_id)
     except FileNotFoundError as erreur:
         raise HTTPException(status_code=404, detail=str(erreur))

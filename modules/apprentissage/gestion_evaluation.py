@@ -35,6 +35,7 @@ from modules.config import DOSSIER_ENTRAINEMENTS, RACINE_PROJET
 from modules.jobs import (
     ANNULE,
     EN_ATTENTE,
+    EN_COURS,
     ERREUR,
     ETATS_NON_FINIS,
     INTERROMPU,
@@ -46,6 +47,7 @@ from modules.jobs import (
     dernier_job,
     existe_job_actif,
     get_jobs_collection,
+    lire_job,
     lister_jobs,
 )
 
@@ -269,6 +271,64 @@ def lire_journal(dossier, nb_lignes: int = 20, brut: bool = False) -> str:
     return "\n".join(lignes[-nb_lignes:])
 
 
+def nombre_jobs_devant(job_id) -> int:
+    """
+    Renvoie le nombre de jobs (de tout type) qui passent avant ce job : celui
+    qui tourne actuellement, plus ceux en attente depuis plus longtemps.
+
+    Le worker traite un job à la fois, dans l'ordre de dépôt. Ce nombre sert
+    à expliquer à l'utilisateur pourquoi son calcul n'a pas encore démarré
+    (par exemple parce qu'un entraînement de plusieurs heures est en cours).
+    Renvoie 0 si le job n'existe pas.
+    """
+    jobs = get_jobs_collection()
+    job = lire_job(jobs, job_id)
+    if job is None:
+        return 0
+
+    en_cours = jobs.count_documents({"etat": EN_COURS})
+    # Même ordre que le worker : date de dépôt, puis identifiant si les dates sont égales
+    plus_anciens = jobs.count_documents({
+        "etat": EN_ATTENTE,
+        "$or": [
+            {"cree_le": {"$lt": job["cree_le"]}},
+            {"cree_le": job["cree_le"], "_id": {"$lt": job["_id"]}},
+        ],
+    })
+    return en_cours + plus_anciens
+
+
+def lignes_resultat(etape: str, resultat: dict) -> list:
+    """
+    Renvoie les chiffres d'un résultat sous forme de liste (nom, valeur), prête
+    à être affichée. Les valeurs sont déjà mises en forme (texte).
+
+    etape    : "seuil" ou "test"
+    resultat : le dictionnaire "resultat" de status.json
+    """
+    if not resultat:
+        return []
+
+    lignes = [("Seuil", f"{resultat['seuil']:.4f}")]
+    if etape == ETAPE_SEUIL:
+        lignes += [
+            ("F1", f"{resultat['f1']:.4f}"),
+            ("Précision", f"{resultat['precision']:.4f}"),
+            ("Rappel", f"{resultat['rappel']:.4f}"),
+            ("AUC (train)", f"{resultat['auc']:.4f}"),
+        ]
+    else:
+        lignes += [
+            ("Accuracy", f"{resultat['accuracy']:.4f}"),
+            ("F1", f"{resultat['f1']:.4f}"),
+            ("Précision", f"{resultat['precision']:.4f}"),
+            ("Rappel", f"{resultat['rappel']:.4f}"),
+            ("AUC (test)", f"{resultat['auc']:.4f}"),
+        ]
+    lignes.append(("Patches évalués", str(resultat["nb_patches"])))
+    return lignes
+
+
 # ---------------------------------------------------------------------------
 # Arrêt
 # ---------------------------------------------------------------------------
@@ -305,6 +365,7 @@ def lister_modeles(utilisateur, limite: int = 50) -> list:
     Chaque modèle est un dictionnaire :
         run_id         : identifiant du run MLflow
         job_id         : identifiant du job d'entraînement
+        experiment_id  : identifiant de l'expérience MLflow (pour le lien vers le run)
         date           : date de démarrage de l'entraînement
         utilisateur    : utilisateur qui l'a lancé
         modele         : nom du modèle (par exemple "Fastflow")
@@ -339,6 +400,7 @@ def lister_modeles(utilisateur, limite: int = 50) -> list:
         modeles.append({
             "run_id": run_id,
             "job_id": job["_id"],
+            "experiment_id": statut.get("experiment_id"),
             "date": job.get("demarre_le") or job.get("cree_le"),
             "utilisateur": job.get("utilisateur") or "inconnu",
             "modele": config.get("modele", "-"),

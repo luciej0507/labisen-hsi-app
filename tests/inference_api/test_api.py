@@ -8,8 +8,9 @@ seulement que l'API répond correctement.
 
 from fastapi.testclient import TestClient
 
-from api import inference, seuils
+from api import inference
 from api.main import app
+from modules.apprentissage.evaluation import mlflow_run
 
 client = TestClient(app)
 
@@ -57,7 +58,7 @@ def test_predire_patch_seuil_pris_dans_mlflow(monkeypatch):
     """Sans seuil dans la demande, l'API utilise celui enregistré dans MLflow."""
     recu = {}
     monkeypatch.setattr(inference, "predire_patch", lambda **kwargs: recu.update(kwargs) or {})
-    monkeypatch.setattr(seuils, "lire_seuil_stocke", lambda run_id: {"seuil": -0.1528})
+    monkeypatch.setattr(mlflow_run, "lire_seuil_stocke", lambda run_id: {"seuil": -0.1528})
     demande = {cle: valeur for cle, valeur in DEMANDE.items() if cle != "seuil"}
 
     assert client.post("/predire_patch", json=demande).status_code == 200
@@ -66,12 +67,12 @@ def test_predire_patch_seuil_pris_dans_mlflow(monkeypatch):
 
 def test_predire_patch_sans_seuil_nulle_part(monkeypatch):
     """Ni seuil dans la demande ni seuil dans MLflow : erreur 422 qui explique quoi faire."""
-    monkeypatch.setattr(seuils, "lire_seuil_stocke", lambda run_id: None)
+    monkeypatch.setattr(mlflow_run, "lire_seuil_stocke", lambda run_id: None)
     demande = {cle: valeur for cle, valeur in DEMANDE.items() if cle != "seuil"}
 
     reponse = client.post("/predire_patch", json=demande)
     assert reponse.status_code == 422
-    assert "calculer" in reponse.json()["detail"]
+    assert "page Inférence" in reponse.json()["detail"]
 
 
 def test_predire_patch_index_negatif():
@@ -97,3 +98,37 @@ def test_predire_patch_introuvable(monkeypatch):
 
     monkeypatch.setattr(inference, "predire_patch", calcul)
     assert client.post("/predire_patch", json=DEMANDE).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# GET /evaluation/{run_id}
+# ---------------------------------------------------------------------------
+
+def test_evaluation_ok(monkeypatch):
+    """La route renvoie ce que lit mlflow_run (seuil et test)."""
+    resultat = {"run_id": "abc123", "seuil": {"seuil": -0.42}, "test": None}
+    monkeypatch.setattr(mlflow_run, "lire_evaluation_stockee", lambda run_id: resultat)
+
+    reponse = client.get("/evaluation/abc123")
+
+    assert reponse.status_code == 200
+    assert reponse.json() == resultat
+
+
+def test_evaluation_run_introuvable(monkeypatch):
+    """Un run inconnu donne une erreur 404."""
+    def lecture(run_id):
+        raise FileNotFoundError("Run MLflow introuvable : inconnu")
+
+    monkeypatch.setattr(mlflow_run, "lire_evaluation_stockee", lecture)
+
+    reponse = client.get("/evaluation/inconnu")
+
+    assert reponse.status_code == 404
+    assert "introuvable" in reponse.json()["detail"]
+
+
+def test_les_anciennes_routes_du_seuil_n_existent_plus():
+    """Le calcul du seuil se fait dans le worker : l'API n'a plus ces routes."""
+    assert client.post("/seuil/run1/calculer").status_code == 404
+    assert client.get("/seuil/run1").status_code == 404
