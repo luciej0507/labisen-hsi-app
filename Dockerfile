@@ -38,13 +38,19 @@ RUN pip install --no-cache-dir -r requirements.txt
 # ---------------------------------------------------------------------------
 FROM base AS app
 
-# 5. On copie le code du projet (sauf ce qui est dans .dockerignore)
+# 5. PyJWT : Streamlit s'en sert pour fabriquer le jeton d'accès à l'API.
+#    Il est dans un fichier à part (et non dans requirements.txt) pour ne pas
+#    invalider le cache de l'étape "base", donc celui de torch dans l'image "ml".
+COPY requirements-api.txt .
+RUN pip install --no-cache-dir -r requirements-api.txt
+
+# 6. On copie le code du projet (sauf ce qui est dans .dockerignore)
 COPY . .
 
-# 6. Streamlit écoute sur le port 8501
+# 7. Streamlit écoute sur le port 8501
 EXPOSE 8501
 
-# 7. Commande lancée au démarrage du container.
+# 8. Commande lancée au démarrage du container.
 #    --server.address=0.0.0.0 : indispensable, sinon Streamlit n'est pas
 #    joignable depuis l'extérieur du container.
 CMD ["streamlit", "run", "app.py", "--server.address=0.0.0.0", "--server.port=8501"]
@@ -66,6 +72,12 @@ RUN apt-get update \
 # si requirements-ml.txt change.
 COPY requirements-ml.txt .
 RUN pip install --no-cache-dir -r requirements-ml.txt
+
+# PyJWT : l'API s'en sert pour vérifier les jetons. Cette installation est
+# placée APRES celle de torch : si requirements-api.txt change, seule cette
+# petite étape est refaite et torch reste en cache.
+COPY requirements-api.txt .
+RUN pip install --no-cache-dir -r requirements-api.txt
 
 # Le code du projet, copié en dernier : une modification du code ne
 # relance pas l'installation de torch.

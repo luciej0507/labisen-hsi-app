@@ -1,20 +1,19 @@
 """
 api/main.py
 
-API d'inférence FastAPI : Streamlit envoie une demande (quel modèle, quel
-patch, quel seuil) et l'API répond avec le score et la carte d'anomalie.
+Point d'entrée de l'API d'inférence HSI : Streamlit envoie une demande (quel
+modèle, quel patch) et l'API répond avec le score et la carte d'anomalie.
 
-L'API ne fait que ce qui doit être instantané : le calcul d'un patch. Les
-calculs longs (seuil optimisé, test sur tout un CSV) sont faits par le worker,
-qui enregistre le résultat dans MLflow. L'API se contente de le lire.
+Les routes sont rangées dans le dossier routers/ :
+    GET  /health                   l'API répond-elle ? (sans jeton)
+    GET  /evaluation/{run_id}      seuil et métriques du test (jeton)
+    POST /predire_patch            analyse d'un patch (jeton)
 
-Trois routes :
-    GET  /health                   l'API répond-elle ?
-    POST /predire_patch            score, décision et carte d'anomalie d'un patch
-    GET  /evaluation/{run_id}      seuil et métriques du test enregistrés dans MLflow
+Un jeton JWT est demandé pour les routes de modèles (voir auth.py) : un
+utilisateur ne peut utiliser que ses propres modèles.
 
-L'API tourne sur le processeur (sans GPU) : un seul patch à la fois, c'est
-assez rapide, et le GPU reste libre pour les entraînements.
+L'API tourne sur le processeur (sans GPU). Les calculs longs (seuil, test sur
+tout un CSV) sont faits par le worker.
 
 Lancer en local (depuis la racine du projet) :
     uvicorn api.main:app --reload --port 8000
@@ -23,87 +22,46 @@ La documentation interactive est générée automatiquement :
     http://localhost:8000/docs
 """
 
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import FastAPI
 
-from api import inference
-from modules.apprentissage.evaluation import mlflow_run
+from api.routers import evaluation, patches, sante
+
+# Description des groupes de routes affichés dans la documentation
+TAGS = [
+    {"name": "Santé", "description": "Vérifier que l'API fonctionne."},
+    {"name": "Évaluation", "description": "Lire le seuil et les métriques d'un modèle."},
+    {"name": "Inférence", "description": "Calculer le score d'anomalie d'un patch."},
+]
+
+DESCRIPTION = """
+Cette API expose un modèle de détection d'anomalies entraîné sur des images
+hyperspectrales (HSI) et suivi dans MLflow.
+
+**Authentification** : les routes de modèles demandent un jeton JWT dans
+l'en-tête `Authorization: Bearer <jeton>`. Le jeton contient le nom de
+l'utilisateur et expire au bout de 15 minutes. Chaque utilisateur ne peut
+utiliser que ses propres modèles.
+
+**Erreurs** : 401 (jeton absent, invalide ou expiré), 403 (modèle d'un autre
+utilisateur), 404 (modèle ou fichier introuvable), 422 (demande incorrecte).
+"""
 
 app = FastAPI(
     title="API d'inférence HSI",
-    description="Calcule le score d'anomalie de patches hyperspectraux avec un modèle suivi par MLflow.",
+    description=DESCRIPTION,
+    version="1.0.0",
+    contact={"name": "LabISEN, projet SpectraVision"},
+    openapi_tags=TAGS,
 )
 
-
-class DemandePatch(BaseModel):
-    """Les informations envoyées par Streamlit pour analyser un patch."""
-
-    run_id: str = Field(description="Identifiant du run MLflow qui contient le modèle")
-    dataset: str = Field(description="Chemin du dataset (dans le dossier des datasets)")
-    split: str = Field(default="test", description="train, val ou test")
-    format_patches: str = Field(description="Format des patches, par exemple w1_h100_sl1_sc80")
-    fraction: int = Field(default=100, description="Fraction du CSV en pourcentage")
-    index: int = Field(default=0, ge=0, description="Numéro de la ligne du patch dans le CSV")
-    seuil: float | None = Field(
-        default=None,
-        description="Seuil de décision (ANORMAL si le score est supérieur ou égal). "
-                    "Facultatif : sans seuil, l'API prend celui enregistré dans MLflow.",
-    )
+# Ajout des routes
+app.include_router(sante.router)
+app.include_router(evaluation.router)
+app.include_router(patches.router)
 
 
-@app.get("/health")
-def health():
-    """Indique que l'API répond, et si un GPU est disponible."""
-    try:
-        import torch
-
-        gpu = torch.cuda.is_available()
-    except ImportError:
-        gpu = None    # torch n'est pas installé (ex. : tests)
-    return {"statut": "ok", "gpu_disponible": gpu}
-
-
-@app.post("/predire_patch")
-def predire_patch(demande: DemandePatch):
-    """Calcule le score, la décision et la carte d'anomalie d'un patch."""
-    try:
-        seuil = demande.seuil
-        if seuil is None:
-            # Pas de seuil donné : on prend celui enregistré avec le modèle
-            stocke = mlflow_run.lire_seuil_stocke(demande.run_id)
-            if stocke is None:
-                raise ValueError(
-                    "Aucun seuil pour ce modèle : donnez un seuil, ou calculez-le "
-                    "d'abord depuis la page Inférence."
-                )
-            seuil = stocke["seuil"]
-
-        return inference.predire_patch(
-            run_id=demande.run_id,
-            dataset=demande.dataset,
-            split=demande.split,
-            format_patches=demande.format_patches,
-            fraction=demande.fraction,
-            index=demande.index,
-            seuil=seuil,
-        )
-    except ValueError as erreur:
-        # Demande incorrecte (index trop grand, dataset interdit...)
-        raise HTTPException(status_code=422, detail=str(erreur))
-    except FileNotFoundError as erreur:
-        # Modèle ou CSV introuvable
-        raise HTTPException(status_code=404, detail=str(erreur))
-
-
-@app.get("/evaluation/{run_id}")
-def lire_evaluation(run_id: str):
-    """
-    Renvoie le seuil et les métriques du test enregistrés dans MLflow pour ce
-    modèle. Ils sont calculés par le worker (page Inférence).
-
-    "seuil" et "test" valent null tant que le calcul correspondant n'a pas été fait.
-    """
-    try:
-        return mlflow_run.lire_evaluation_stockee(run_id)
-    except FileNotFoundError as erreur:
-        raise HTTPException(status_code=404, detail=str(erreur))
+# Route racine, cachée dans la documentation Swagger
+@app.get("/", include_in_schema=False)
+def racine():
+    """Message d'accueil."""
+    return {"message": "API d'inférence HSI", "documentation": "/docs"}

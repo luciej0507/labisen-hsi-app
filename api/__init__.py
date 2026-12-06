@@ -1,6 +1,10 @@
 """
 api : API d'inférence (FastAPI).
 
-  - inference.py : la logique (chargement du modèle, calcul du score d'un patch)
-  - main.py      : les routes de l'API (ce que Streamlit appelle)
+  - main.py       : création de l'API, documentation OpenAPI, ajout des routes
+  - auth.py       : authentification par jeton JWT
+  - routers/      : les routes (ce que Streamlit appelle)
+  - schemas/      : la forme des demandes
+  - crud/         : les opérations sur les modèles (MLflow)
+  - inference.py  : le calcul du score d'un patch
 """
