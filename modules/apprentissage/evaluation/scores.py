@@ -60,6 +60,7 @@ def charger_modele_mlflow(run_id: str):
     """
     import mlflow
     import mlflow.pytorch
+    import torch
 
     mlflow.set_tracking_uri(MLFLOW_URL_INTERNE)
     device = choisir_device()
@@ -73,6 +74,15 @@ def charger_modele_mlflow(run_id: str):
         raise FileNotFoundError(
             f"Impossible de charger le modèle du run {run_id} : {erreur}"
         ) from erreur
+
+    # Un modèle entraîné sur GPU garde en mémoire "je suis sur le GPU" dans ses
+    # métriques (torchmetrics). map_location ne change pas cette information :
+    # sur un ordinateur sans GPU, modele.to("cpu") échouerait ("no NVIDIA driver").
+    # On la remet donc sur le processeur. (Sans effet sur le worker, qui a un GPU.)
+    if device == "cpu":
+        for partie in modele.modules():
+            if hasattr(partie, "_device"):
+                partie._device = torch.device("cpu")
 
     modele.eval()          # mode inférence (pas d'entraînement)
     modele.to(device)

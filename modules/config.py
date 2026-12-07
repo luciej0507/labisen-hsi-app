@@ -74,5 +74,13 @@ MLFLOW_ORIGINES_AUTORISEES = os.getenv("MLFLOW_ORIGINES_AUTORISEES") or origines
 # Le processus MLflow lancé par le worker la reçoit automatiquement.
 os.environ["MLFLOW_SERVER_CORS_ALLOWED_ORIGINS"] = MLFLOW_ORIGINES_AUTORISEES
 
+# ---------------------------------------------------------------------------
+# API d'inférence
+# ---------------------------------------------------------------------------
+
+# Adresse de l'API (sans "/" final). Avec Docker : http://api:8000
+# (réglée dans docker-compose.yml). En local : http://localhost:8000.
+API_URL = (os.getenv("API_URL") or "http://localhost:8000").rstrip("/")
+
 # Nom du modèle enregistré dans le Model registry
 MLFLOW_NOM_MODELE_REGISTRY = "fastflow_streamlit"

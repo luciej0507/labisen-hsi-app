@@ -14,13 +14,14 @@ import streamlit as st
 from modules.comptes.auth import require_role
 from ui.apprentissage.etape4_lancement import section_serveur
 from ui.apprentissage.styles import css_cartes_gpu
+from ui.inference.analyse_patch import section_analyse_patch
 from ui.inference.suivi_calcul import carte_calcul, choisir_modele
 from ui.sidebar import render_sidebar
 from ui.topnav import configurer_page, render_topnav
 
 
 def main():
-    """Assemble l'en-tête commun, le choix du modèle, le GPU et les deux cartes de calcul."""
+    """Assemble l'en-tête commun, le choix du modèle, le GPU, les deux cartes de calcul et l'analyse d'un patch."""
     # Configuration de la page (doit être la première commande Streamlit).
     configurer_page("Inférence")
 
@@ -51,6 +52,9 @@ def main():
         carte_calcul(modele["run_id"], "seuil")
     with droite:
         carte_calcul(modele["run_id"], "test")
+
+    # Analyse d'un patch avec l'API d'inférence
+    section_analyse_patch(modele)
 
 
 main()

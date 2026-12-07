@@ -85,6 +85,8 @@ services:
       # MLflow est un container à part : l'application ne le démarre pas
       MLFLOW_DEMARRAGE_AUTO: "0"
       MLFLOW_URL_INTERNE: http://mlflow:5000
+      # Adresse de l'API d'inférence dans le réseau Docker
+      API_URL: http://api:8000
       # Dossier qui contient entrainements/ et suivi_patching/
       DOSSIER_DONNEES_APP: ${DONNEES_APP_PATH}
     # Les dossiers sont montés au MÊME chemin que sur le serveur : les jobs

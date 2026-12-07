@@ -1,5 +1,5 @@
 """
-tests/inference_api/test_auth.py : tests de l'authentification (jeton JWT)
+tests/inference_api/test_jeton_api.py : tests de l'authentification (jeton JWT)
 et de la règle "chacun ses modèles".
 
 MLflow n'est pas utilisé : la lecture du run est remplacée par un faux run.

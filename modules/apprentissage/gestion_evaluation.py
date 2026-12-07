@@ -370,6 +370,7 @@ def lister_modeles(utilisateur, limite: int = 50) -> list:
         utilisateur    : utilisateur qui l'a lancé
         modele         : nom du modèle (par exemple "Fastflow")
         dataset        : nom du dataset
+        dataset_chemin : chemin complet du dataset (sert à appeler l'API)
         format_patches : format des patches
         fraction_csv   : fraction du CSV utilisée pour l'entraînement (ou None)
         termine        : True si l'entraînement est allé au bout, False s'il a été arrêté
@@ -405,6 +406,7 @@ def lister_modeles(utilisateur, limite: int = 50) -> list:
             "utilisateur": job.get("utilisateur") or "inconnu",
             "modele": config.get("modele", "-"),
             "dataset": Path(dataset).name or "-",
+            "dataset_chemin": str(dataset),
             "format_patches": config.get("format_patches", "-"),
             "fraction_csv": config.get("fraction_csv"),
             "termine": job["etat"] == TERMINE,
