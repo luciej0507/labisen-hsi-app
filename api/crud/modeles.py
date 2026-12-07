@@ -5,6 +5,8 @@ Les opérations sur les modèles. Les routes (dossier routers/) appellent
 ces fonctions : elles ne parlent jamais à MLflow directement.
 """
 
+from pathlib import Path
+
 from api import inference
 from modules.apprentissage.evaluation import mlflow_run
 
@@ -22,6 +24,22 @@ def verifier_proprietaire(run_id: str, utilisateur: str):
     proprietaire = run.data.tags.get("utilisateur")
     if proprietaire != utilisateur:
         raise PermissionError("Ce modèle appartient à un autre utilisateur.")
+
+
+def verifier_dataset(run_id: str, dataset: str):
+    """
+    Vérifie que le modèle a été entraîné sur ce dataset.
+
+    Le nom du dataset est le tag "dataset" du run MLflow, écrit pendant
+    l'entraînement. Sans cette règle, un utilisateur pourrait lire les patches
+    de n'importe quel dataset du serveur avec son propre modèle.
+    Lève PermissionError si le dataset n'est pas celui du modèle (ou si le
+    run n'a pas ce tag, comme les anciens runs).
+    """
+    run = mlflow_run.lire_run(run_id)
+    nom_attendu = run.data.tags.get("dataset")
+    if not nom_attendu or Path(dataset).name != nom_attendu:
+        raise PermissionError("Ce modèle n'a pas été entraîné sur ce dataset.")
 
 
 def lire_evaluation(run_id: str) -> dict:

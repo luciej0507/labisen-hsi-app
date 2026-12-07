@@ -1,11 +1,14 @@
 """api/routers/evaluation.py : la route qui lit le seuil et les métriques d'un modèle."""
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from api.auth import utilisateur_courant
 from api.crud import modeles
 
 router = APIRouter(tags=["Évaluation"])
+journal = logging.getLogger("api")
 
 
 @router.get("/evaluation/{run_id}")
@@ -22,4 +25,6 @@ def lire_evaluation(run_id: str, utilisateur: str = Depends(utilisateur_courant)
     except PermissionError as erreur:
         raise HTTPException(status_code=403, detail=str(erreur))
     except FileNotFoundError as erreur:
-        raise HTTPException(status_code=404, detail=str(erreur))
+        # Le détail va dans le journal de l'API, pas dans la réponse
+        journal.warning("Introuvable : %s", erreur)
+        raise HTTPException(status_code=404, detail="Modèle introuvable.")

@@ -31,6 +31,7 @@ def preparer(monkeypatch):
     """Avant chaque test : une clé secrète, et un modèle qui appartient à "alice"."""
     monkeypatch.setenv("JWT_SECRET", "cle_de_test_assez_longue_pour_hs256_32_octets")
     monkeypatch.setattr(modeles, "verifier_proprietaire", lambda run_id, utilisateur: None)
+    monkeypatch.setattr(modeles, "verifier_dataset", lambda run_id, dataset: None)
 
 
 @pytest.fixture
@@ -145,6 +146,18 @@ def test_predire_patch_introuvable(monkeypatch, entete):
     assert client.post("/predire_patch", json=DEMANDE, headers=entete).status_code == 404
 
 
+def test_erreur_404_sans_detail_interne(monkeypatch, entete):
+    """Le message d'une erreur 404 ne révèle ni chemin du serveur ni détail de MLflow."""
+    def calcul(**kwargs):
+        raise FileNotFoundError("CSV introuvable : /mnt/secret/dataset/fichier.csv")
+
+    monkeypatch.setattr(inference, "predire_patch", calcul)
+    reponse = client.post("/predire_patch", json=DEMANDE, headers=entete)
+
+    assert reponse.status_code == 404
+    assert "/mnt" not in reponse.json()["detail"]
+
+
 # ---------------------------------------------------------------------------
 # GET /evaluation/{run_id}
 # ---------------------------------------------------------------------------
@@ -171,6 +184,7 @@ def test_evaluation_run_introuvable(monkeypatch, entete):
 
     assert reponse.status_code == 404
     assert "introuvable" in reponse.json()["detail"]
+    assert "inconnu" not in reponse.json()["detail"]    # pas de détail interne
 
 
 def test_les_anciennes_routes_du_seuil_n_existent_plus():

@@ -43,7 +43,8 @@ l'utilisateur et expire au bout de 15 minutes. Chaque utilisateur ne peut
 utiliser que ses propres modèles.
 
 **Erreurs** : 401 (jeton absent, invalide ou expiré), 403 (modèle d'un autre
-utilisateur), 404 (modèle ou fichier introuvable), 422 (demande incorrecte).
+utilisateur, ou dataset qui n'est pas celui du modèle), 404 (modèle, dataset ou fichier
+introuvable), 422 (demande incorrecte). Les messages d'erreur ne donnent aucun détail interne.
 """
 
 app = FastAPI(
