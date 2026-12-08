@@ -48,10 +48,10 @@ introuvable), 422 (demande incorrecte). Les messages d'erreur ne donnent aucun d
 """
 
 app = FastAPI(
-    title="API d'inférence HSI",
+    title="API d'inférence - SpectraLab.AI",
     description=DESCRIPTION,
     version="1.0.0",
-    contact={"name": "LabISEN, projet SpectraVision"},
+    contact={"name": "LabISEN, projet SpectraLab.AI"},
     openapi_tags=TAGS,
 )
 
