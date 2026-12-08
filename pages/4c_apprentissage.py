@@ -64,8 +64,20 @@ def main():
             st.session_state[etat.ETAPE] = etat.ETAPE_LANCEMENT
             st.rerun()
 
-    # Affichage de l'étape active
-    FONCTIONS_ETAPES[st.session_state[etat.ETAPE]]()
+    # Les étapes Patching (1) et Paramétrage (2) ont besoin d'un dataset.
+    # Il peut manquer si la session a été perdue (mise en veille, rechargement).
+    etape_active = st.session_state[etat.ETAPE]
+    dataset_manquant = st.session_state[etat.DATASET] is None
+
+    if etape_active in (1, 2) and dataset_manquant:
+        st.warning("Aucun dataset sélectionné. Choisissez-en un pour continuer.")
+        # Ce bouton ramène à l'étape 1 (indice 0)
+        if st.button("Choisir un dataset", type="primary"):
+            st.session_state[etat.ETAPE] = 0
+            st.rerun()
+    else:
+        # Affichage de l'étape active
+        FONCTIONS_ETAPES[etape_active]()
 
     # Bouton retour en bas de page, sous l'étape active
     bouton_retour()

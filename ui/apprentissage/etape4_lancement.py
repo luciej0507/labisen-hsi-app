@@ -334,7 +334,14 @@ def section_relance():
     st.markdown("**Relancer un entraînement**")
 
     if config is None:
-        st.info("Validez d'abord une configuration à l'étape Paramétrage.")
+        st.info(
+            "Pour relancer un entraînement, choisissez un dataset "
+            "puis validez une configuration à l'étape Paramétrage."
+        )
+        # Ce bouton ramène à l'étape 1 (indice 0)
+        if st.button("Choisir un dataset"):
+            st.session_state[etat.ETAPE] = 0
+            st.rerun()
         return
 
     st.caption(
