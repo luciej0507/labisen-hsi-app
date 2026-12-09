@@ -14,7 +14,7 @@ journal. Tant qu'un calcul est actif, la carte se rafraîchit toute seule.
 import streamlit as st
 
 from modules.accueil_user import formater_date
-from modules.api_client import ErreurApi
+from modules.api_client import ErreurApi, lire_figure
 from modules.apprentissage.etape_lancement_suivi import url_mlflow
 from modules.apprentissage.etape_parametrage import FRACTIONS
 from modules.apprentissage.gestion_evaluation import (
@@ -131,8 +131,32 @@ def barre_progression(statut):
     st.progress(min(traites / total, 1.0), text=f"{traites} / {total} patches")
 
 
-def afficher_resultat(etape, reussite):
-    """Affiche les chiffres du dernier calcul réussi, avec sa date."""
+@st.cache_data(show_spinner=False, max_entries=20)
+def charger_figure(utilisateur, run_id, etape, date_calcul):
+    """
+    Demande à l'API l'image de la figure d'une étape (octets PNG).
+
+    La date du calcul fait partie de la clé du cache : après un nouveau calcul,
+    l'image est redemandée. Une erreur de l'API n'est pas mise en cache.
+    """
+    return lire_figure(utilisateur, run_id, etape)
+
+
+def afficher_figure(run_id, etape, reussite):
+    """Affiche la figure du dernier calcul réussi : répartition des scores (seuil) ou courbes (test)."""
+    with st.expander("Figure", expanded=True):
+        try:
+            image = charger_figure(
+                st.session_state.get("username"), run_id, etape, reussite["termine_le"]
+            )
+        except ErreurApi as erreur:
+            st.caption(f"Figure indisponible : {erreur}")
+        else:
+            st.image(image, width="stretch")
+
+
+def afficher_resultat(run_id, etape, reussite):
+    """Affiche les chiffres et la figure du dernier calcul réussi, avec sa date."""
     if reussite is None:
         st.caption("Aucun résultat pour le moment.")
         return
@@ -163,6 +187,8 @@ def afficher_resultat(etape, reussite):
             f"Vrais positifs : {resultat['vp']} | Faux positifs : {resultat['fp']} | "
             f"Vrais négatifs : {resultat['vn']} | Faux négatifs : {resultat['fn']}"
         )
+
+    afficher_figure(run_id, etape, reussite)
 
 
 def boutons(run_id, etape, evaluation, actif, reussite_seuil):
@@ -232,7 +258,7 @@ def contenu_carte(run_id, etape, etait_actif):
             barre_progression(evaluation["statut"])
 
     # Le dernier bon résultat reste affiché même si un nouveau calcul échoue
-    afficher_resultat(etape, lire_derniere_reussite(run_id, etape))
+    afficher_resultat(run_id, etape, lire_derniere_reussite(run_id, etape))
 
     reussite_seuil = lire_derniere_reussite(run_id, ETAPE_SEUIL)
     boutons(run_id, etape, evaluation, actif, reussite_seuil)
