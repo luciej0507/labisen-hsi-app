@@ -559,7 +559,7 @@ def main():
     collection = get_jobs_collection()
 
     # Les jobs restés "en cours" appartiennent à un ancien worker arrêté
-    nombre = marquer_interrompus(collection)
+    nombre = marquer_interrompus(collection)  # sans toucher aux calculs de l'API
     if nombre:
         print(f"[worker] {nombre} job(s) marqué(s) comme interrompu(s).", flush=True)
 

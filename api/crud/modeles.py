@@ -7,7 +7,7 @@ ces fonctions : elles ne parlent jamais à MLflow directement.
 
 from pathlib import Path
 
-from api import inference
+from api import calculs, inference
 from modules.apprentissage.evaluation import mlflow_run
 
 
@@ -69,3 +69,26 @@ def predire_patch(demande) -> dict:
         index=demande.index,
         seuil=seuil,
     )
+
+
+def lancer_evaluation(run_id: str, etape: str, fraction_test: int, utilisateur: str):
+    """
+    Lance le calcul du seuil ou du test en arrière-plan. Renvoie l'identifiant du job.
+
+    Lève ValueError si la demande n'est pas valide (par exemple le test sans
+    seuil), et calculs.CalculEnCours si un autre calcul tourne.
+    """
+    # Le test a besoin du seuil : on le vérifie tout de suite
+    if etape == "test" and mlflow_run.lire_seuil_stocke(run_id) is None:
+        raise ValueError("Le seuil de ce modèle n'est pas encore calculé : lancez d'abord le seuil.")
+    return calculs.lancer_calcul(run_id, etape, fraction_test, utilisateur)
+
+
+def arreter_evaluation(run_id: str, etape: str) -> bool:
+    """Demande l'arrêt du calcul en cours. Renvoie False s'il n'y en a pas."""
+    return calculs.arreter_calcul(run_id, etape)
+
+
+def lire_figure(run_id: str, etape: str) -> bytes:
+    """Renvoie l'image PNG de la figure d'une étape ("seuil" ou "test")."""
+    return mlflow_run.lire_figure(run_id, etape)

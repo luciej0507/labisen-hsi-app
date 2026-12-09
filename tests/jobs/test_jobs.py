@@ -340,3 +340,32 @@ def test_marquer_interrompus_ne_touche_que_les_jobs_en_cours(jobs):
     assert jobs.find_one({"_id": en_cours})["termine_le"] is not None
     assert jobs.find_one({"_id": en_attente})["etat"] == file_jobs.EN_ATTENTE
     assert jobs.find_one({"_id": fini})["etat"] == file_jobs.TERMINE
+
+
+def test_creer_job_demarre_est_deja_en_cours(jobs):
+    """Un job créé avec demarre=True n'attend pas dans la file (cas de l'API)."""
+    job_id = file_jobs.creer_job(
+        jobs, file_jobs.TYPE_EVALUATION, {}, executeur=file_jobs.EXECUTEUR_API, demarre=True
+    )
+    job = jobs.find_one({"_id": job_id})
+    assert job["etat"] == file_jobs.EN_COURS
+    assert job["demarre_le"] is not None
+    # Le worker ne peut donc pas le prendre
+    assert file_jobs.reserver_prochain_job(jobs) is None
+
+
+def test_le_worker_ne_marque_pas_les_calculs_de_l_api(jobs):
+    """Au démarrage du worker, un calcul "en cours" de l'API n'est pas touché (et inversement)."""
+    de_l_api = file_jobs.creer_job(
+        jobs, file_jobs.TYPE_EVALUATION, {}, executeur=file_jobs.EXECUTEUR_API, demarre=True
+    )
+    du_worker = nouveau_job(jobs)
+    file_jobs.reserver_prochain_job(jobs)
+
+    assert file_jobs.marquer_interrompus(jobs) == 1
+    assert jobs.find_one({"_id": de_l_api})["etat"] == file_jobs.EN_COURS
+    assert jobs.find_one({"_id": du_worker})["etat"] == file_jobs.INTERROMPU
+
+    assert file_jobs.marquer_interrompus(jobs, executeur=file_jobs.EXECUTEUR_API) == 1
+    assert jobs.find_one({"_id": de_l_api})["etat"] == file_jobs.INTERROMPU
+

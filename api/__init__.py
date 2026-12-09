@@ -7,4 +7,5 @@ api : API d'inférence (FastAPI).
   - schemas/      : la forme des demandes
   - crud/         : les opérations sur les modèles (MLflow)
   - inference.py  : le calcul du score d'un patch
+  - calculs.py    : le seuil et le test, lancés en arrière-plan sur le processeur
 """

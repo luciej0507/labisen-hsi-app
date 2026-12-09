@@ -460,3 +460,31 @@ def test_lignes_resultat_vide():
     """Sans résultat, il n'y a rien à afficher."""
     assert gestion.lignes_resultat("seuil", None) == []
     assert gestion.lignes_resultat("test", {}) == []
+
+
+def test_demander_calcul_passe_par_l_api(monkeypatch):
+    """Streamlit ne dépose plus de job : il demande le calcul à l'API."""
+    appels = []
+    monkeypatch.setattr(
+        gestion.api_client, "lancer_evaluation",
+        lambda utilisateur, run_id, etape, fraction: appels.append((utilisateur, run_id, etape, fraction)) or {},
+    )
+    gestion.demander_calcul("run1", "test", "alice", fraction_test=40)
+    assert appels == [("alice", "run1", "test", 40)]
+
+
+@pytest.mark.parametrize("run_id, etape, fraction", [("", "seuil", 100), ("run1", "autre", 100), ("run1", "test", 55)])
+def test_demander_calcul_refuse_une_demande_invalide(run_id, etape, fraction):
+    with pytest.raises(ValueError):
+        gestion.demander_calcul(run_id, etape, "alice", fraction_test=fraction)
+
+
+def test_demander_arret_calcul(monkeypatch):
+    appels = []
+    monkeypatch.setattr(
+        gestion.api_client, "arreter_evaluation",
+        lambda utilisateur, run_id, etape: appels.append((utilisateur, run_id, etape)) or {},
+    )
+    gestion.demander_arret_calcul("run1", "seuil", "alice")
+    assert appels == [("alice", "run1", "seuil")]
+

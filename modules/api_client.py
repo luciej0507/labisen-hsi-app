@@ -28,9 +28,11 @@ class ErreurApi(Exception):
     """Une erreur de l'API, avec un message à afficher à l'utilisateur."""
 
 
-def appeler_api(methode: str, chemin: str, utilisateur: str, donnees=None, delai=DELAI_COURT):
+def appeler_api(methode: str, chemin: str, utilisateur: str, donnees=None, delai=DELAI_COURT,
+                brut=False):
     """
     Envoie une demande à l'API avec un jeton neuf, et renvoie la réponse (JSON).
+    Avec brut=True, renvoie le contenu tel quel (octets), par exemple une image.
 
     Lève ErreurApi si l'API ne répond pas ou renvoie une erreur.
     """
@@ -51,8 +53,9 @@ def appeler_api(methode: str, chemin: str, utilisateur: str, donnees=None, delai
     except requests.exceptions.RequestException:
         raise ErreurApi("L'API ne répond pas. Réessayez dans un instant ou prévenez l'administrateur.")
 
-    if reponse.status_code == 200:
-        return reponse.json()
+    # 200 : réponse normale. 202 : calcul accepté et lancé en arrière-plan.
+    if reponse.status_code in (200, 202):
+        return reponse.content if brut else reponse.json()
 
     # Erreur 500 ou plus : c'est un problème de l'API, pas de la demande
     if reponse.status_code >= 500:
@@ -98,3 +101,27 @@ def predire_patch(utilisateur, run_id, dataset, format_patches, index, split="te
         "index": index,
     }
     return appeler_api("POST", "/predire_patch", utilisateur, donnees=demande, delai=DELAI_LONG)
+
+
+def lancer_evaluation(utilisateur, run_id, etape, fraction_test=100) -> dict:
+    """
+    Demande à l'API de lancer le calcul du seuil ou du test (route
+    POST /evaluation/{run_id}/{etape}). L'API répond tout de suite, le calcul
+    continue en arrière-plan.
+    """
+    return appeler_api(
+        "POST", f"/evaluation/{run_id}/{etape}", utilisateur,
+        donnees={"fraction_test": fraction_test},
+    )
+
+
+def arreter_evaluation(utilisateur, run_id, etape) -> dict:
+    """Demande à l'API d'arrêter le calcul en cours (route .../arreter)."""
+    return appeler_api("POST", f"/evaluation/{run_id}/{etape}/arreter", utilisateur)
+
+
+def lire_figure(utilisateur, run_id, etape) -> bytes:
+    """Récupère l'image PNG de la figure d'une étape (route .../figure/{etape})."""
+    return appeler_api(
+        "GET", f"/evaluation/{run_id}/figure/{etape}", utilisateur, brut=True, delai=DELAI_LONG
+    )

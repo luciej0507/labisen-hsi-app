@@ -7,13 +7,17 @@ modèle, quel patch) et l'API répond avec le score et la carte d'anomalie.
 Les routes sont rangées dans le dossier routers/ :
     GET  /health                   l'API répond-elle ? (sans jeton)
     GET  /evaluation/{run_id}      seuil et métriques du test (jeton)
+    POST /evaluation/{run_id}/{etape}          lance le seuil ou le test (jeton)
+    POST /evaluation/{run_id}/{etape}/arreter  arrête le calcul (jeton)
+    GET  /evaluation/{run_id}/figure/{etape}   figure d'une étape (jeton)
     POST /predire_patch            analyse d'un patch (jeton)
 
 Un jeton JWT est demandé pour les routes de modèles (voir auth.py) : un
 utilisateur ne peut utiliser que ses propres modèles.
 
-L'API tourne sur le processeur (sans GPU). Les calculs longs (seuil, test sur
-tout un CSV) sont faits par le worker.
+L'API tourne sur le processeur (sans GPU). Elle lance elle-même les calculs
+du seuil (CSV val) et du test (CSV test), en arrière-plan : leur état est noté
+dans MongoDB et lu par l'application. Un seul calcul à la fois.
 
 Lancer en local (depuis la racine du projet) :
     uvicorn api.main:app --reload --port 8000
@@ -22,14 +26,17 @@ La documentation interactive est générée automatiquement :
     http://localhost:8000/docs
 """
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
+from api import calculs
 from api.routers import evaluation, patches, sante
 
 # Description des groupes de routes affichés dans la documentation
 TAGS = [
     {"name": "Santé", "description": "Vérifier que l'API fonctionne."},
-    {"name": "Évaluation", "description": "Lire le seuil et les métriques d'un modèle."},
+    {"name": "Évaluation", "description": "Lancer le seuil et le test d'un modèle, lire leurs résultats."},
     {"name": "Inférence", "description": "Calculer le score d'anomalie d'un patch."},
 ]
 
@@ -44,15 +51,23 @@ utiliser que ses propres modèles.
 
 **Erreurs** : 401 (jeton absent, invalide ou expiré), 403 (modèle d'un autre
 utilisateur, ou dataset qui n'est pas celui du modèle), 404 (modèle, dataset ou fichier
-introuvable), 422 (demande incorrecte). Les messages d'erreur ne donnent aucun détail interne.
+introuvable), 409 (un calcul est déjà en cours), 422 (demande incorrecte). Les messages d'erreur ne donnent aucun détail interne.
 """
 
+@asynccontextmanager
+async def demarrage(app):
+    """Au démarrage : les calculs restés "en cours" avec l'ancienne API sont notés interrompus."""
+    calculs.marquer_calculs_interrompus()
+    yield
+
+
 app = FastAPI(
-    title="API d'inférence - SpectraLab.AI",
+    title="API d'inférence HSI",
     description=DESCRIPTION,
     version="1.0.0",
-    contact={"name": "LabISEN, projet SpectraLab.AI"},
+    contact={"name": "LabISEN, projet SpectraVision"},
     openapi_tags=TAGS,
+    lifespan=demarrage,
 )
 
 # Ajout des routes

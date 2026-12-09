@@ -39,6 +39,9 @@ PREFIXE_TEST = "test_"
 # Dossier (dans les artefacts du run) qui contient les scores et les figures
 DOSSIER_ARTEFACTS = "evaluation"
 
+# Figure enregistrée par chaque étape (voir evaluer_mlflow.py)
+FIGURES = {"seuil": "seuil_val.png", "test": "test_metriques.png"}
+
 
 def client_mlflow():
     """Renvoie un client pour parler au serveur MLflow."""
@@ -132,6 +135,27 @@ def _en_nombre(texte):
         return None
     nombre = float(texte)
     return int(nombre) if nombre.is_integer() else nombre
+
+
+def lire_figure(run_id: str, etape: str) -> bytes:
+    """
+    Renvoie l'image PNG de la figure d'une étape ("seuil" ou "test"), lue dans
+    les artefacts du run.
+
+    Lève ValueError si l'étape est inconnue, et FileNotFoundError si la
+    figure n'existe pas (calcul pas encore fait, ou fait avant ce changement).
+    """
+    if etape not in FIGURES:
+        raise ValueError(f"Étape inconnue : {etape} (attendu : seuil ou test)")
+
+    with tempfile.TemporaryDirectory() as dossier:
+        try:
+            chemin = client_mlflow().download_artifacts(
+                run_id, f"{DOSSIER_ARTEFACTS}/{FIGURES[etape]}", dossier
+            )
+        except Exception as erreur:
+            raise FileNotFoundError(f"Figure introuvable pour le run {run_id} : {erreur}") from erreur
+        return Path(chemin).read_bytes()
 
 
 def preparer_csv(run_id: str, split: str, fraction=None):

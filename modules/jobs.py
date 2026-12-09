@@ -50,6 +50,10 @@ ERREUR = "erreur"
 ANNULE = "annule"
 INTERROMPU = "interrompu"
 
+# Qui exécute un job d'évaluation : l'API (calcul sur le processeur). Les jobs
+# sans cette marque sont exécutés par le worker.
+EXECUTEUR_API = "api"
+
 # Un job qui n'est pas fini : il attend ou il tourne
 ETATS_NON_FINIS = (EN_ATTENTE, EN_COURS)
 
@@ -90,7 +94,8 @@ def _identifiant(job_id) -> Optional[ObjectId]:
 # Création et lecture (côté application)
 # ---------------------------------------------------------------------------
 
-def creer_job(jobs, type_job: str, parametres: dict, utilisateur=None, gpu=None, cle=None):
+def creer_job(jobs, type_job: str, parametres: dict, utilisateur=None, gpu=None, cle=None,
+              executeur=None, demarre=False):
     """
     Dépose une nouvelle demande dans la file d'attente et renvoie son identifiant.
 
@@ -101,6 +106,9 @@ def creer_job(jobs, type_job: str, parametres: dict, utilisateur=None, gpu=None,
     gpu         : numéro du GPU demandé (facultatif)
     cle         : texte qui identifie la cible du job, par exemple le chemin
                   du dataset. Sert à retrouver le job d'un dataset donné.
+    executeur   : qui exécute le job (EXECUTEUR_API), ou None pour le worker
+    demarre     : True pour créer le job déjà "en cours" (le job n'attend pas
+                  dans la file : celui qui le crée le lance tout de suite, comme l'API)
     """
     if type_job not in TYPES:
         raise ValueError(f"Type de job inconnu : {type_job}")
@@ -108,7 +116,8 @@ def creer_job(jobs, type_job: str, parametres: dict, utilisateur=None, gpu=None,
     maintenant_ = maintenant()
     document = {
         "type": type_job,
-        "etat": EN_ATTENTE,
+        "etat": EN_COURS if demarre else EN_ATTENTE,
+        "executeur": executeur,
         "parametres": parametres,
         "utilisateur": utilisateur,
         "gpu": gpu,
@@ -124,7 +133,7 @@ def creer_job(jobs, type_job: str, parametres: dict, utilisateur=None, gpu=None,
         "dossier": None,
         # Dates
         "cree_le": maintenant_,
-        "demarre_le": None,
+        "demarre_le": maintenant_ if demarre else None,
         "termine_le": None,
         # "Dernière activité" : le worker la rafraîchit régulièrement
         "maj_le": maintenant_,
@@ -315,21 +324,30 @@ def terminer_job(jobs, job_id, etat: str, message: str = "") -> bool:
     )
 
 
-def marquer_interrompus(jobs) -> int:
+def marquer_interrompus(jobs, executeur=None) -> int:
     """
-    Passe à "interrompu" tous les jobs restés "en cours". Renvoie leur nombre.
+    Passe à "interrompu" les jobs restés "en cours". Renvoie leur nombre.
 
-    À appeler UNE FOIS au démarrage du worker : si le worker démarre, c'est
-    que l'ancien s'est arrêté, et les calculs qu'il avait lancés se sont
-    arrêtés avec lui. (Cela suppose un seul worker. Avec plusieurs workers,
-    il faudrait distinguer les jobs de chacun.)
+    À appeler UNE FOIS au démarrage du worker (ou de l'API) : si il démarre,
+    c'est que l'ancien s'est arrêté, et les calculs qu'il avait lancés se sont
+    arrêtés avec lui. (Cela suppose un seul worker et une seule API.)
+
+    executeur : EXECUTEUR_API pour les jobs lancés par l'API. Sans valeur
+                (le worker), on ne touche pas aux jobs de l'API.
     """
     maintenant_ = maintenant()
+    filtre = {"etat": EN_COURS}
+    if executeur is None:
+        filtre["executeur"] = {"$ne": EXECUTEUR_API}
+        message = "Le worker s'est arrêté pendant le traitement."
+    else:
+        filtre["executeur"] = executeur
+        message = "L'API s'est arrêtée pendant le calcul."
     resultat = jobs.update_many(
-        {"etat": EN_COURS},
+        filtre,
         {"$set": {
             "etat": INTERROMPU,
-            "message": "Le worker s'est arrêté pendant le traitement.",
+            "message": message,
             "termine_le": maintenant_,
             "maj_le": maintenant_,
         }},

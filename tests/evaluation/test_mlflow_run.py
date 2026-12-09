@@ -238,3 +238,36 @@ def test_ecrire_figure_dans_le_dossier_evaluation(client):
     mlflow_run.ecrire_figure("run1", "ma figure", "seuil_train.png")
 
     assert client.figures == [("ma figure", "evaluation/seuil_train.png")]
+
+
+def test_lire_figure_renvoie_les_octets_de_l_image(monkeypatch):
+    """La figure est téléchargée depuis le dossier "evaluation" des artefacts du run."""
+    demandes = []
+
+    class ClientFigure:
+        def download_artifacts(self, run_id, chemin, dossier):
+            demandes.append((run_id, chemin))
+            fichier = f"{dossier}/image.png"
+            with open(fichier, "wb") as sortie:
+                sortie.write(b"png")
+            return fichier
+
+    monkeypatch.setattr(mlflow_run, "client_mlflow", lambda: ClientFigure())
+    assert mlflow_run.lire_figure("run1", "seuil") == b"png"
+    assert demandes == [("run1", "evaluation/seuil_val.png")]
+
+
+def test_lire_figure_etape_inconnue():
+    with pytest.raises(ValueError):
+        mlflow_run.lire_figure("run1", "autre")
+
+
+def test_lire_figure_absente(monkeypatch):
+    class ClientSansFigure:
+        def download_artifacts(self, run_id, chemin, dossier):
+            raise OSError("absent")
+
+    monkeypatch.setattr(mlflow_run, "client_mlflow", lambda: ClientSansFigure())
+    with pytest.raises(FileNotFoundError):
+        mlflow_run.lire_figure("run1", "test")
+

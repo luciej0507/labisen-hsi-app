@@ -26,6 +26,10 @@ class FausseReponse:
     def json(self):
         return self._contenu
 
+    @property
+    def content(self):
+        return self._contenu
+
 
 @pytest.fixture(autouse=True)
 def cle_secrete(monkeypatch):
@@ -144,3 +148,31 @@ def test_api_disponible(monkeypatch):
 
     monkeypatch.setattr(requests, "get", panne)
     assert api_client.api_disponible() is False
+
+
+def test_lancer_evaluation_envoie_la_fraction(monkeypatch):
+    """Le lancement est un POST qui porte la fraction du test ; le code 202 est accepté."""
+    recues = fausse_api(monkeypatch, 202, {"job_id": "j1"})
+    reponse = api_client.lancer_evaluation("alice", "abc", "test", fraction_test=40)
+    assert reponse == {"job_id": "j1"}
+    assert recues[0]["methode"] == "POST"
+    assert recues[0]["url"].endswith("/evaluation/abc/test")
+    assert recues[0]["json"] == {"fraction_test": 40}
+
+
+def test_arreter_evaluation(monkeypatch):
+    recues = fausse_api(monkeypatch, 200, {"arret_demande": True})
+    api_client.arreter_evaluation("alice", "abc", "seuil")
+    assert recues[0]["url"].endswith("/evaluation/abc/seuil/arreter")
+
+
+def test_lire_figure_renvoie_les_octets(monkeypatch):
+    fausse_api(monkeypatch, 200, b"image")
+    assert api_client.lire_figure("alice", "abc", "test") == b"image"
+
+
+def test_calcul_deja_en_cours_donne_le_message_de_l_api(monkeypatch):
+    fausse_api(monkeypatch, 409, {"detail": "Un calcul est déjà en cours."})
+    with pytest.raises(ErreurApi, match="déjà en cours"):
+        api_client.lancer_evaluation("alice", "abc", "seuil")
+

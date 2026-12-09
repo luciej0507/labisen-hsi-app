@@ -153,9 +153,9 @@ services:
   # --- API d'inférence (FastAPI) -----------------------------------------
   # Charge un modèle MLflow et calcule le score d'anomalie d'un patch.
   # Même image "ml" que le worker (elle contient torch et anomalib).
-  # L'API n'utilise aucun GPU : un patch à la fois se calcule sur le
-  # processeur, et les GPU restent libres pour le worker. Les calculs longs
-  # (seuil, test) sont faits par le worker.
+  # L'API n'utilise aucun GPU : elle calcule sur le processeur, et les GPU
+  # restent libres pour le worker (entraînement). Elle lance elle-même les
+  # calculs du seuil (CSV val) et du test (CSV test), et note leur état dans MongoDB.
   api:
     build:
       context: .
@@ -171,15 +171,26 @@ services:
     env_file:
       - .env
     environment:
+      MONGO_URI: mongodb://mongo:27017
       MLFLOW_DEMARRAGE_AUTO: "0"
       MLFLOW_URL_INTERNE: http://mlflow:5000
       GIT_PYTHON_REFRESH: quiet
       DOSSIER_DONNEES_APP: ${DONNEES_APP_PATH}
       # Aucun GPU visible pour torch, même si le serveur en propose par défaut
       CUDA_VISIBLE_DEVICES: ""
-    # Les datasets sont seulement lus par l'API : montage en lecture seule
+      # Processus qui lisent les patches, et threads de calcul de torch
+      # pendant le seuil et le test (limitent l'usage du processeur)
+      EVALUATION_NB_WORKERS: ${EVALUATION_NB_WORKERS:-4}
+      EVALUATION_NB_THREADS: ${EVALUATION_NB_THREADS:-4}
+    # Les datasets sont seulement lus par l'API : montage en lecture seule.
+    # Le dossier entrainements est en écriture : l'API y écrit le suivi de
+    # chaque calcul (status.json, journal), que Streamlit lit.
     volumes:
       - ${DATASETS_PATH}:${DATASETS_PATH}:ro
+      - ${DONNEES_APP_PATH}/entrainements:${DONNEES_APP_PATH}/entrainements
+    # Mémoire partagée : 64 Mo par défaut dans Docker, trop peu pour les
+    # DataLoader de PyTorch (erreur "bus error"), comme pour le worker
+    shm_size: "8gb"
     init: true
     command: uvicorn api.main:app --host 0.0.0.0 --port 8000
     # Test régulier : l'API répond-elle sur /health ?
@@ -190,6 +201,8 @@ services:
       retries: 5
       start_period: 40s
     depends_on:
+      mongo:
+        condition: service_healthy
       mlflow:
         condition: service_healthy
 

@@ -6,6 +6,7 @@ Deux calculs, lancés séparément, chacun dans sa carte :
   1. le seuil, calculé sur le CSV val ;
   2. le test : les métriques sur le CSV test, avec ce seuil.
 
+Les calculs sont faits par l'API, sur le processeur : il n'y a pas de GPU à choisir.
 Chaque carte affiche l'état du calcul, sa progression, son résultat et son
 journal. Tant qu'un calcul est actif, la carte se rafraîchit toute seule.
 """
@@ -13,28 +14,23 @@ journal. Tant qu'un calcul est actif, la carte se rafraîchit toute seule.
 import streamlit as st
 
 from modules.accueil_user import formater_date
+from modules.api_client import ErreurApi
 from modules.apprentissage.etape_lancement_suivi import url_mlflow
 from modules.apprentissage.etape_parametrage import FRACTIONS
 from modules.apprentissage.gestion_evaluation import (
     ETAPE_SEUIL,
     ETAPE_TEST,
     FRACTION_TEST_PAR_DEFAUT,
-    arreter_evaluation,
+    demander_arret_calcul,
+    demander_calcul,
     etat_de_l_evaluation,
-    lancer_evaluation,
     libelle_modele,
     lignes_resultat,
     lire_derniere_reussite,
     lire_evaluation,
     lire_journal,
     lister_modeles,
-    nombre_jobs_devant,
 )
-from ui.apprentissage.alerte_service import (
-    afficher_alerte_service_arrete,
-    service_calcul_actif,
-)
-from ui.apprentissage.etape4_lancement import CLE_GPU
 
 # Délai (en secondes) entre deux rafraîchissements d'une carte active
 INTERVALLE_SUIVI = 2
@@ -111,35 +107,19 @@ def choisir_modele():
 # ---------------------------------------------------------------------------
 
 def messages_etat(evaluation, etat, actif):
-    """Affiche les messages utiles : attente, démarrage, arrêt, erreur, service arrêté."""
-    if etat == "en_attente":
-        devant = nombre_jobs_devant(evaluation["job_id"])
-        if devant > 0:
-            st.info(
-                f"En attente : le service de calcul traite un job à la fois, et "
-                f"{devant} job(s) passent avant le vôtre (un entraînement, par "
-                "exemple). Votre calcul démarrera tout seul, vous pouvez quitter la page."
-            )
-        else:
-            st.info("En attente de démarrage : le calcul va commencer dans un instant.")
-    elif etat == "demarrage":
+    """Affiche les messages utiles : démarrage, arrêt, erreur."""
+    if etat == "demarrage":
         st.info("Démarrage : chargement des bibliothèques, des données et du modèle...")
     elif etat == "arrete":
-        st.warning("Calcul arrêté à votre demande. Le GPU est libéré.")
+        st.warning("Calcul arrêté à votre demande.")
     elif etat == "erreur":
         message = evaluation["statut"].get("message") or (
             "Le processus s'est arrêté de façon inattendue. Consultez le journal."
         )
         st.error(f"Calcul en erreur : {message}")
 
-    # Si le service de calcul est arrêté, rien ne va avancer : on prévient
-    if actif and not service_calcul_actif():
-        afficher_alerte_service_arrete("attente" if etat == "en_attente" else "en_cours")
     if actif and evaluation["arret_demande"]:
-        st.info(
-            "Arrêt demandé : le service de calcul arrête le calcul, "
-            "cela peut prendre quelques secondes."
-        )
+        st.info("Arrêt demandé : le calcul s'arrête, cela peut prendre quelques secondes.")
 
 
 def barre_progression(statut):
@@ -191,8 +171,12 @@ def boutons(run_id, etape, evaluation, actif, reussite_seuil):
         # Une fois l'arrêt demandé, le bouton n'a plus lieu d'être
         if not evaluation["arret_demande"]:
             if st.button("Arrêter le calcul", key=f"inf_arret_{etape}"):
-                arreter_evaluation(run_id, etape)
-                st.rerun()
+                try:
+                    demander_arret_calcul(run_id, etape, st.session_state.get("username"))
+                except ErreurApi as erreur:
+                    st.error(str(erreur))
+                else:
+                    st.rerun()
         return
 
     # Le test a besoin du seuil : il faut d'abord le calculer
@@ -207,18 +191,16 @@ def boutons(run_id, etape, evaluation, actif, reussite_seuil):
         if reussite_seuil is None:
             st.caption("Calculez d'abord le seuil (carte 1) pour pouvoir lancer le test.")
 
-    gpu = st.session_state.get(CLE_GPU)
-    bloque = gpu is None or (etape == ETAPE_TEST and reussite_seuil is None)
+    bloque = etape == ETAPE_TEST and reussite_seuil is None
     deja_fait = evaluation is not None and evaluation["etat_job"] == "termine"
     texte = BOUTONS[etape][1 if deja_fait else 0]
 
     if st.button(texte, key=f"inf_lancer_{etape}", type="primary", disabled=bloque):
         try:
-            lancer_evaluation(
-                run_id, etape, gpu, fraction_test=fraction,
-                utilisateur=st.session_state.get("username"),
+            demander_calcul(
+                run_id, etape, st.session_state.get("username"), fraction_test=fraction,
             )
-        except (ValueError, RuntimeError) as erreur:
+        except (ValueError, ErreurApi) as erreur:
             st.error(f"Impossible de lancer le calcul : {erreur}")
         else:
             # Rechargement de toute la page : la carte se met à se rafraîchir toute seule

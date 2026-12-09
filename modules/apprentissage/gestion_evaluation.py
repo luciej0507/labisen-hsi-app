@@ -7,10 +7,13 @@ Streamlit. L'évaluation se fait en deux étapes, lancées séparément :
   "seuil" : calcul du seuil optimisé sur le CSV val ;
   "test"  : métriques (accuracy, F1, AUC...) sur le CSV test, avec ce seuil.
 
-Même principe que gestion_entrainement.py : l'application ne calcule rien. Elle
-dépose une demande (un "job") dans la file d'attente MongoDB (modules/jobs.py).
-Le worker (worker.py) lance alors le script evaluation/evaluer_mlflow.py dans
-un processus indépendant, avec le GPU choisi.
+L'application ne calcule rien : elle demande le calcul à l'API d'inférence
+(demander_calcul), qui lance le script evaluation/evaluer_mlflow.py sur le
+processeur et note l'état du job dans la collection MongoDB "jobs". Ce module
+lit cet état (lire_evaluation).
+
+(lancer_evaluation, qui déposait le job pour le worker et un GPU, n'est plus
+utilisée par l'interface : elle sera retirée avec l'évaluation du worker.)
 
 Deux sources d'information, réunies par lire_evaluation :
   - MongoDB : l'état du job (en attente, en cours, terminé, erreur...) ;
@@ -28,6 +31,7 @@ Ce module n'importe jamais Streamlit.
 
 from pathlib import Path
 
+from modules import api_client
 from modules.accueil_user import formater_date
 from modules.apprentissage.etape_parametrage import FRACTIONS
 from modules.apprentissage.gestion_entrainement import construire_run, lire_json
@@ -130,6 +134,27 @@ def lancer_evaluation(run_id, etape, gpu, fraction_test=FRACTION_TEST_PAR_DEFAUT
     return creer_job(
         jobs, TYPE_EVALUATION, parametres, utilisateur=utilisateur, gpu=gpu, cle=cle
     )
+
+
+def demander_calcul(run_id, etape, utilisateur, fraction_test=FRACTION_TEST_PAR_DEFAUT):
+    """
+    Demande à l'API de lancer le seuil ou le test (sur le processeur).
+
+    Lève ValueError si une valeur n'est pas valide, et api_client.ErreurApi si
+    l'API refuse (calcul déjà en cours, modèle d'un autre utilisateur...) ou ne répond pas.
+    """
+    if not run_id:
+        raise ValueError("Aucun modèle n'a été choisi.")
+    if etape not in ETAPES:
+        raise ValueError(f"Étape inconnue : {etape} (attendu : seuil ou test)")
+    if fraction_test not in FRACTIONS:
+        raise ValueError(f"Fraction du test non proposée : {fraction_test}")
+    return api_client.lancer_evaluation(utilisateur, run_id, etape, fraction_test)
+
+
+def demander_arret_calcul(run_id, etape, utilisateur):
+    """Demande à l'API d'arrêter le calcul en cours (levée de api_client.ErreurApi en cas de refus)."""
+    return api_client.arreter_evaluation(utilisateur, run_id, etape)
 
 
 # ---------------------------------------------------------------------------
