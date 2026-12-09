@@ -4,7 +4,7 @@ modules/apprentissage/evaluation/seuil.py
 Calcul du seuil optimisé d'un modèle.
 
 Principe :
-  1. on calcule le score de TOUS les patches du CSV train (normaux et anormaux) ;
+  1. on calcule le score de TOUS les patches du CSV val (normaux et anormaux) ;
   2. on teste tous les seuils possibles ;
   3. on garde celui qui donne le meilleur F1 (meilleur compromis entre
      anomalies ratées et fausses alarmes).

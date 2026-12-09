@@ -4,7 +4,7 @@ modules/apprentissage/gestion_evaluation.py
 Lancement, suivi et arrêt de l'évaluation d'un modèle entraîné, sans interface
 Streamlit. L'évaluation se fait en deux étapes, lancées séparément :
 
-  "seuil" : calcul du seuil optimisé sur le CSV train ;
+  "seuil" : calcul du seuil optimisé sur le CSV val ;
   "test"  : métriques (accuracy, F1, AUC...) sur le CSV test, avec ce seuil.
 
 Même principe que gestion_entrainement.py : l'application ne calcule rien. Elle
@@ -315,7 +315,7 @@ def lignes_resultat(etape: str, resultat: dict) -> list:
             ("F1", f"{resultat['f1']:.4f}"),
             ("Précision", f"{resultat['precision']:.4f}"),
             ("Rappel", f"{resultat['rappel']:.4f}"),
-            ("AUC (train)", f"{resultat['auc']:.4f}"),
+            ("AUC (val)", f"{resultat['auc']:.4f}"),
         ]
     else:
         lignes += [

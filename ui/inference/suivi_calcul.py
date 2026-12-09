@@ -3,7 +3,7 @@
 Logique métier dans modules/apprentissage/gestion_evaluation.py.
 
 Deux calculs, lancés séparément, chacun dans sa carte :
-  1. le seuil, calculé sur le CSV train ;
+  1. le seuil, calculé sur le CSV val ;
   2. le test : les métriques sur le CSV test, avec ce seuil.
 
 Chaque carte affiche l'état du calcul, sa progression, son résultat et son
@@ -56,7 +56,7 @@ TITRES = {
 }
 EXPLICATIONS = {
     ETAPE_SEUIL: (
-        "Le modèle est appliqué au CSV train. Le seuil retenu est celui qui "
+        "Le modèle est appliqué au CSV val. Le seuil retenu est celui qui "
         "donne le meilleur F1 : au dessus, un patch est déclaré anormal."
     ),
     ETAPE_TEST: (

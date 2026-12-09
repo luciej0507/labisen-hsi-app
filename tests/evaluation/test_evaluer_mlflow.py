@@ -91,7 +91,7 @@ def lire_statut(dossier):
 # ---------------------------------------------------------------------------
 
 def test_etape_seuil_enregistre_le_seuil(tmp_path, appels):
-    """Le seuil est calculé sur le CSV train, enregistré, et le statut passe à "done"."""
+    """Le seuil est calculé sur le CSV val, enregistré, et le statut passe à "done"."""
     dossier = preparer_dossier(tmp_path, etape="seuil")
 
     resultat = evaluer.executer(dossier)
@@ -99,14 +99,14 @@ def test_etape_seuil_enregistre_le_seuil(tmp_path, appels):
     assert resultat["seuil"] == 0.6
     assert resultat["degenere"] is False
     assert resultat["nb_patches"] == 5
-    assert appels["csv"] == [("train", None)]
+    assert appels["csv"] == [("val", None)]
     assert appels["seuil"]["seuil"] == 0.6
-    # L'AUC du train est enregistrée à part
+    # L'AUC du val est enregistrée à part
     assert appels["metriques"][0][0] == ""
     assert appels["metriques"][0][1]["seuil_auc"] == pytest.approx(5 / 6)
     assert appels["tags"] == [{"seuil_degenere": "non"}]
-    assert appels["scores"] == ["scores_train.csv"]
-    assert appels["figures"] == ["seuil_train.png"]
+    assert appels["scores"] == ["scores_val.csv"]
+    assert appels["figures"] == ["seuil_val.png"]
 
     statut = lire_statut(dossier)
     assert statut["state"] == "done"

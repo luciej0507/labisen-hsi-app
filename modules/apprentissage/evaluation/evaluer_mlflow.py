@@ -17,7 +17,7 @@ Le script y écrit status.json (état lu par Streamlit). Son journal (print) est
 
 Deux étapes, lancées séparément :
 
-  "seuil" : scores de tous les patches du CSV train (normaux et anormaux), puis
+  "seuil" : scores de tous les patches du CSV val (normaux et anormaux), puis
             seuil qui donne le meilleur F1. Le seuil est enregistré dans le run
             MLflow, avec les scores bruts et une figure.
 
@@ -45,7 +45,7 @@ from pathlib import Path
 from modules.apprentissage.evaluation import figures
 from modules.apprentissage.evaluation.metriques import calculer_auc, calculer_metriques
 from modules.apprentissage.evaluation.mlflow_run import (
-    METRIQUE_AUC_TRAIN,
+    METRIQUE_AUC_SEUIL,
     PREFIXE_TEST,
     ecrire_figure,
     ecrire_metriques,
@@ -131,17 +131,17 @@ def enregistrer_sans_risque(texte: str, action):
 
 def etape_seuil(run_id: str, progression) -> dict:
     """
-    Calcule le seuil optimisé sur le CSV train et l'enregistre dans MLflow.
+    Calcule le seuil optimisé sur le CSV val et l'enregistre dans MLflow.
 
-    Renvoie le résultat : seuil, f1, precision, rappel, auc (sur le train),
+    Renvoie le résultat : seuil, f1, precision, rappel, auc (sur le val),
     degenere (True si le seuil déclare tous les patches anormaux) et nb_patches.
     """
-    csv_absolu, csv = preparer_csv(run_id, "train")
+    csv_absolu, csv = preparer_csv(run_id, "val")
 
     ecrire_journal(f"[INFO] Chargement du modèle du run {run_id}")
     modele = charger_modele_mlflow(run_id)
 
-    ecrire_journal(f"[INFO] Calcul des scores du CSV train : {csv}")
+    ecrire_journal(f"[INFO] Calcul des scores du CSV val : {csv}")
     scores, labels = scores_dataset(modele, csv_absolu, progression)
 
     resultat = meilleur_seuil(scores, labels)
@@ -150,28 +150,28 @@ def etape_seuil(run_id: str, progression) -> dict:
     resultat["nb_patches"] = len(scores)
     ecrire_journal(
         f"[INFO] Seuil optimisé : {resultat['seuil']:.4f} "
-        f"(F1 = {resultat['f1']:.4f}, AUC train = {resultat['auc']:.4f})"
+        f"(F1 = {resultat['f1']:.4f}, AUC val = {resultat['auc']:.4f})"
     )
     if resultat["degenere"]:
         ecrire_journal(
             "[WARN] Ce seuil déclare TOUS les patches anormaux : le modèle ne "
-            "sépare pas les patches normaux des patches anormaux sur le train."
+            "sépare pas les patches normaux des patches anormaux sur le val."
         )
 
     # L'essentiel d'abord : le seuil et ses tags
     ecrire_seuil(run_id, resultat, csv, len(scores))
-    ecrire_metriques(run_id, {METRIQUE_AUC_TRAIN: resultat["auc"]})
+    ecrire_metriques(run_id, {METRIQUE_AUC_SEUIL: resultat["auc"]})
     ecrire_tags(run_id, {"seuil_degenere": "oui" if resultat["degenere"] else "non"})
 
     # Puis les scores bruts et la figure
     enregistrer_sans_risque(
-        "Les scores du train",
-        lambda: ecrire_scores(run_id, scores, labels, "scores_train.csv"),
+        "Les scores du val",
+        lambda: ecrire_scores(run_id, scores, labels, "scores_val.csv"),
     )
     enregistrer_sans_risque(
         "La figure du seuil",
         lambda: ecrire_figure(
-            run_id, figures.figure_seuil(scores, labels, resultat["seuil"]), "seuil_train.png"
+            run_id, figures.figure_seuil(scores, labels, resultat["seuil"]), "seuil_val.png"
         ),
     )
     return resultat

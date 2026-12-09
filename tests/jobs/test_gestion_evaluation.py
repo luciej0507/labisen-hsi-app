@@ -439,7 +439,7 @@ def test_lignes_resultat_du_seuil():
 
     assert lignes["Seuil"] == "-0.4200"
     assert lignes["F1"] == "0.8000"
-    assert lignes["AUC (train)"] == "0.9000"
+    assert lignes["AUC (val)"] == "0.9000"
     assert lignes["Patches évalués"] == "1200"
 
 

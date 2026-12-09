@@ -31,7 +31,7 @@ METRIQUE_SEUIL = "seuil_optimal"
 METRIQUE_F1 = "seuil_f1"
 METRIQUE_PRECISION = "seuil_precision"
 METRIQUE_RAPPEL = "seuil_rappel"
-METRIQUE_AUC_TRAIN = "seuil_auc"
+METRIQUE_AUC_SEUIL = "seuil_auc"
 
 # Les métriques du test sont enregistrées avec ce début de nom : test_accuracy...
 PREFIXE_TEST = "test_"
@@ -74,7 +74,7 @@ def lire_evaluation_stockee(run_id: str) -> dict:
 
     Dictionnaire renvoyé :
         run_id : l'identifiant du run
-        seuil  : seuil, f1, precision, rappel, auc (train) et seuil_degenere
+        seuil  : seuil, f1, precision, rappel, auc (val) et seuil_degenere
                  (True ou False), ou None si le seuil n'est pas calculé
         test   : métriques du test (accuracy, f1, precision, rappel, auc, vp,
                  fp, vn, fn), avec seuil_utilise, fraction (en %) et
@@ -92,7 +92,7 @@ def lire_evaluation_stockee(run_id: str) -> dict:
     if stocke is not None:
         seuil = {
             **stocke,
-            "auc": metriques.get(METRIQUE_AUC_TRAIN),
+            "auc": metriques.get(METRIQUE_AUC_SEUIL),
             "seuil_degenere": tags.get("seuil_degenere") == "oui",
         }
 
@@ -139,7 +139,7 @@ def preparer_csv(run_id: str, split: str, fraction=None):
     Retrouve le CSV d'un split du run à partir de ses paramètres MLflow
     (dataset, format_patches, fraction_csv), avec des chemins absolus.
 
-    split    : "train" ou "test"
+    split    : "train", "val" ou "test"
     fraction : fraction du CSV en pourcentage. Sans valeur, on prend celle
                utilisée par le run pour l'entraînement (fraction_csv).
 

@@ -2,7 +2,7 @@
 Page Inférence : section de l'espace de travail (rôle user).
 
 Permet, pour un modèle entraîné, de calculer le seuil optimisé (sur le CSV
-train) puis de mesurer ses performances sur le CSV test. Les calculs sont
+val) puis de mesurer ses performances sur le CSV test. Les calculs sont
 exécutés par le service de calcul (le worker) : la page ne fait que les
 demander et afficher leur avancement. Ce fichier ne fait qu'assembler la page :
 l'interface est dans ui/inference/ et la logique métier dans

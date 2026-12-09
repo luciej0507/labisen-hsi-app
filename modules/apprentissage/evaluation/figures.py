@@ -2,7 +2,7 @@
 modules/apprentissage/evaluation/figures.py
 
 Figures de l'évaluation, enregistrées ensuite dans le run MLflow :
-  - figure_seuil : répartition des scores du CSV train et seuil choisi ;
+  - figure_seuil : répartition des scores du CSV val et seuil choisi ;
   - figure_test  : courbe ROC, courbe précision-rappel et matrice de confusion
                    (comme dans le notebook inference_test_dataset).
 
@@ -43,7 +43,7 @@ def figure_seuil(scores, labels, seuil):
 
     axe.set_xlabel("Score d'anomalie")
     axe.set_ylabel("Densité")
-    axe.set_title("Scores du CSV train et seuil optimisé")
+    axe.set_title("Scores du CSV val et seuil optimisé")
     axe.legend()
     figure.tight_layout()
     return figure
