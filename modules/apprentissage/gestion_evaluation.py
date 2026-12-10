@@ -269,7 +269,7 @@ def etat_de_l_evaluation(evaluation: dict) -> str:
     return "en_cours" if etat == "running" else "demarrage"
 
 
-def lire_journal(dossier, nb_lignes: int = 20, brut: bool = False) -> str:
+def lire_journal(dossier, nb_lignes: int = 20, brut: bool = False, nom_journal: str = NOM_JOURNAL) -> str:
     """
     Renvoie les dernières lignes du journal de l'évaluation.
 
@@ -277,13 +277,15 @@ def lire_journal(dossier, nb_lignes: int = 20, brut: bool = False) -> str:
     seuil, métriques, erreurs). Avec brut=True, on garde tout (avertissements
     des bibliothèques, traceback...), pour le dépannage.
 
+    nom_journal : nom du fichier de journal (celui de l'évaluation par défaut)
+
     Renvoie un texte vide si le dossier est None (job pas encore démarré)
     ou si le journal n'existe pas.
     """
     if dossier is None:
         return ""
     try:
-        with open(Path(dossier) / NOM_JOURNAL, "rb") as fichier:
+        with open(Path(dossier) / nom_journal, "rb") as fichier:
             fichier.seek(0, 2)    # à la fin du fichier
             fichier.seek(max(0, fichier.tell() - OCTETS_JOURNAL))
             texte = fichier.read().decode("utf-8", errors="replace")

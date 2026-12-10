@@ -9,6 +9,7 @@ from pathlib import Path
 
 from api import calculs, inference
 from modules.apprentissage.evaluation import mlflow_run
+from modules.apprentissage.evaluation.scores import verifier_dataset as dataset_autorise
 
 
 def verifier_proprietaire(run_id: str, utilisateur: str):
@@ -69,6 +70,64 @@ def predire_patch(demande) -> dict:
         index=demande.index,
         seuil=seuil,
     )
+
+
+def lister_cubes_du_modele(run_id: str, split: str) -> list:
+    """
+    Renvoie les noms des cubes d'un split du dataset du modèle (liste vide si
+    le split n'existe pas).
+
+    Le dataset est lu dans les paramètres du run MLflow : l'utilisateur ne
+    donne jamais de chemin.
+    Lève ValueError si le run n'a pas de dataset.
+    """
+    # Import ici : ce fichier charge torch, absent de la CI
+    from modules.apprentissage.patching.data_utils import lister_cubes
+
+    parametres = mlflow_run.lire_run(run_id).data.params
+    if "dataset" not in parametres:
+        raise ValueError("Ce modèle n'a pas de dataset enregistré.")
+
+    dataset = dataset_autorise(parametres["dataset"])
+    return lister_cubes(str(dataset), split)
+
+
+def verifier_cube(run_id: str, split: str, nom_cube: str):
+    """
+    Vérifie que ce cube existe dans le dataset du modèle.
+
+    Seuls les cubes listés dans le dataset sont acceptés : le nom donné par
+    l'utilisateur n'est jamais utilisé pour construire un chemin sans cette vérification.
+    Lève ValueError si le run n'a pas de dataset, et FileNotFoundError si le
+    cube n'existe pas.
+    """
+    if nom_cube not in lister_cubes_du_modele(run_id, split):
+        raise FileNotFoundError(f"Cube introuvable : {nom_cube} (split {split})")
+
+
+def lancer_inference_cube(run_id: str, split: str, nom_cube: str, utilisateur: str):
+    """
+    Lance l'inférence du modèle sur un cube en arrière-plan. Renvoie l'identifiant du job.
+
+    Lève ValueError si la demande n'est pas valide (par exemple un modèle sans
+    seuil), FileNotFoundError si le cube n'existe pas, et calculs.CalculEnCours
+    si un autre calcul tourne.
+    """
+    # Le seuil décide si un patch est anormal : on le vérifie tout de suite
+    if mlflow_run.lire_seuil_stocke(run_id) is None:
+        raise ValueError("Le seuil de ce modèle n'est pas encore calculé : lancez d'abord le seuil.")
+    verifier_cube(run_id, split, nom_cube)
+    return calculs.lancer_inference_cube(run_id, split, nom_cube, utilisateur)
+
+
+def arreter_inference_cube(run_id: str) -> bool:
+    """Demande l'arrêt de l'inférence en cours. Renvoie False s'il n'y en a pas."""
+    return calculs.arreter_inference_cube(run_id)
+
+
+def lire_carte_cube(run_id: str) -> bytes:
+    """Renvoie l'image PNG de la carte du dernier cube analysé avec ce modèle."""
+    return calculs.lire_carte_cube(run_id)
 
 
 def lancer_evaluation(run_id: str, etape: str, fraction_test: int, utilisateur: str):

@@ -11,13 +11,18 @@ Les routes sont rangées dans le dossier routers/ :
     POST /evaluation/{run_id}/{etape}/arreter  arrête le calcul (jeton)
     GET  /evaluation/{run_id}/figure/{etape}   figure d'une étape (jeton)
     POST /predire_patch            analyse d'un patch (jeton)
+    GET  /inference/cube/{run_id}/cubes    cubes du dataset du modèle (jeton)
+    POST /inference/cube/{run_id}          lance l'analyse d'un cube entier (jeton)
+    POST /inference/cube/{run_id}/arreter  arrête l'analyse en cours (jeton)
+    GET  /inference/cube/{run_id}/carte    carte du dernier cube analysé (jeton)
 
 Un jeton JWT est demandé pour les routes de modèles (voir auth.py) : un
 utilisateur ne peut utiliser que ses propres modèles.
 
 L'API tourne sur le processeur (sans GPU). Elle lance elle-même les calculs
-du seuil (CSV val) et du test (CSV test), en arrière-plan : leur état est noté
-dans MongoDB et lu par l'application. Un seul calcul à la fois.
+du seuil (CSV val), du test (CSV test) et de l'analyse d'un cube entier, en
+arrière-plan : leur état est noté dans MongoDB et lu par l'application. Un seul
+calcul à la fois.
 
 Lancer en local (depuis la racine du projet) :
     uvicorn api.main:app --reload --port 8000
@@ -31,13 +36,13 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from api import calculs
-from api.routers import evaluation, patches, sante
+from api.routers import evaluation, inference_cube, patches, sante
 
 # Description des groupes de routes affichés dans la documentation
 TAGS = [
     {"name": "Santé", "description": "Vérifier que l'API fonctionne."},
     {"name": "Évaluation", "description": "Lancer le seuil et le test d'un modèle, lire leurs résultats."},
-    {"name": "Inférence", "description": "Calculer le score d'anomalie d'un patch."},
+    {"name": "Inférence", "description": "Calculer le score d'anomalie d'un patch, ou analyser un cube entier."},
 ]
 
 DESCRIPTION = """
@@ -74,6 +79,7 @@ app = FastAPI(
 app.include_router(sante.router)
 app.include_router(evaluation.router)
 app.include_router(patches.router)
+app.include_router(inference_cube.router)
 
 
 # Route racine, cachée dans la documentation Swagger

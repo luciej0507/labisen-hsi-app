@@ -2,24 +2,26 @@
 Page Inférence : section de l'espace de travail (rôle user).
 
 Permet, pour un modèle entraîné, de calculer le seuil optimisé (sur le CSV
-val) puis de mesurer ses performances sur le CSV test. Les calculs sont
+val), de mesurer ses performances sur le CSV test, puis d'analyser un cube
+entier et de voir les zones anormales sur la photo RGB. Les calculs sont
 exécutés par l'API d'inférence, sur le processeur : la page ne fait que les
 demander et afficher leur avancement. Ce fichier ne fait qu'assembler la page :
 l'interface est dans ui/inference/ et la logique métier dans
-modules/apprentissage/gestion_evaluation.py.
+modules/apprentissage/gestion_evaluation.py (seuil et test) et
+modules/apprentissage/gestion_inference_cube.py (cube).
 """
 
 import streamlit as st
 
 from modules.comptes.auth import require_role
-from ui.inference.analyse_patch import section_analyse_patch
+from ui.inference.analyse_cube import carte_cube
 from ui.inference.suivi_calcul import carte_calcul, choisir_modele
 from ui.sidebar import render_sidebar
 from ui.topnav import configurer_page, render_topnav
 
 
 def main():
-    """Assemble l'en-tête commun, le choix du modèle, les deux cartes de calcul et l'analyse d'un patch."""
+    """Assemble l'en-tête commun, le choix du modèle et les trois cartes : seuil, test et cube."""
     # Configuration de la page (doit être la première commande Streamlit).
     configurer_page("Inférence")
 
@@ -30,8 +32,8 @@ def main():
 
     st.title("Inférence")
     st.write(
-        "Choisissez un modèle entraîné, calculez son seuil, puis mesurez "
-        "ses performances sur le dataset test."
+        "Choisissez un modèle entraîné, calculez son seuil, mesurez ses "
+        "performances sur le dataset test, puis analysez un cube entier."
     )
 
     modele = choisir_modele()
@@ -46,8 +48,8 @@ def main():
     with droite:
         carte_calcul(modele["run_id"], "test")
 
-    # Analyse d'un patch avec l'API d'inférence
-    section_analyse_patch(modele)
+    # Analyse d'un cube entier, sur toute la largeur de la page
+    carte_cube(modele)
 
 
 main()

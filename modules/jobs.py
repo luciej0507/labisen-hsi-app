@@ -40,7 +40,8 @@ from modules.db_mongo import get_db
 TYPE_PATCHING = "patching"
 TYPE_ENTRAINEMENT = "entrainement"
 TYPE_EVALUATION = "evaluation"
-TYPES = (TYPE_PATCHING, TYPE_ENTRAINEMENT, TYPE_EVALUATION)
+TYPE_INFERENCE_CUBE = "inference_cube"
+TYPES = (TYPE_PATCHING, TYPE_ENTRAINEMENT, TYPE_EVALUATION, TYPE_INFERENCE_CUBE)
 
 # États d'un job (mêmes mots que ceux déjà utilisés par l'interface)
 EN_ATTENTE = "en attente"
@@ -50,7 +51,8 @@ ERREUR = "erreur"
 ANNULE = "annule"
 INTERROMPU = "interrompu"
 
-# Qui exécute un job d'évaluation : l'API (calcul sur le processeur). Les jobs
+# Qui exécute un job d'évaluation ou d'inférence sur un cube : l'API (calcul sur
+# le processeur). Les jobs
 # sans cette marque sont exécutés par le worker.
 EXECUTEUR_API = "api"
 
@@ -99,7 +101,7 @@ def creer_job(jobs, type_job: str, parametres: dict, utilisateur=None, gpu=None,
     """
     Dépose une nouvelle demande dans la file d'attente et renvoie son identifiant.
 
-    type_job    : TYPE_PATCHING, TYPE_ENTRAINEMENT ou TYPE_EVALUATION
+    type_job    : TYPE_PATCHING, TYPE_ENTRAINEMENT, TYPE_EVALUATION ou TYPE_INFERENCE_CUBE
     parametres  : tout ce dont le worker a besoin pour lancer le calcul
                   (dictionnaire simple : textes, nombres, listes)
     utilisateur : nom de l'utilisateur qui a lancé la demande (facultatif)

@@ -125,3 +125,34 @@ def lire_figure(utilisateur, run_id, etape) -> bytes:
     return appeler_api(
         "GET", f"/evaluation/{run_id}/figure/{etape}", utilisateur, brut=True, delai=DELAI_LONG
     )
+
+
+def lister_cubes_du_modele(utilisateur, run_id, split) -> dict:
+    """Demande à l'API les cubes d'un split du dataset du modèle (route .../cubes)."""
+    return appeler_api(
+        "GET", f"/inference/cube/{run_id}/cubes?split={split}", utilisateur, delai=DELAI_LONG
+    )
+
+
+def lancer_inference_cube(utilisateur, run_id, split, nom_cube) -> dict:
+    """
+    Demande à l'API d'analyser un cube entier avec ce modèle (route
+    POST /inference/cube/{run_id}). L'API répond tout de suite, le calcul
+    continue en arrière-plan.
+    """
+    return appeler_api(
+        "POST", f"/inference/cube/{run_id}", utilisateur,
+        donnees={"split": split, "nom_cube": nom_cube},
+    )
+
+
+def arreter_inference_cube(utilisateur, run_id) -> dict:
+    """Demande à l'API d'arrêter l'analyse de cube en cours (route .../arreter)."""
+    return appeler_api("POST", f"/inference/cube/{run_id}/arreter", utilisateur)
+
+
+def lire_carte_cube(utilisateur, run_id) -> bytes:
+    """Récupère l'image PNG de la carte du dernier cube analysé (route .../carte)."""
+    return appeler_api(
+        "GET", f"/inference/cube/{run_id}/carte", utilisateur, brut=True, delai=DELAI_LONG
+    )
