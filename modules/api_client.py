@@ -127,14 +127,12 @@ def lire_figure(utilisateur, run_id, etape) -> bytes:
     )
 
 
-def lister_cubes_du_modele(utilisateur, run_id, split) -> dict:
-    """Demande à l'API les cubes d'un split du dataset du modèle (route .../cubes)."""
-    return appeler_api(
-        "GET", f"/inference/cube/{run_id}/cubes?split={split}", utilisateur, delai=DELAI_LONG
-    )
+def lister_cubes_autorises(utilisateur, run_id) -> dict:
+    """Demande à l'API les cubes des datasets autorisés pour l'utilisateur (route .../cubes)."""
+    return appeler_api("GET", f"/inference/cube/{run_id}/cubes", utilisateur, delai=DELAI_LONG)
 
 
-def lancer_inference_cube(utilisateur, run_id, split, nom_cube) -> dict:
+def lancer_inference_cube(utilisateur, run_id, dataset, split, nom_cube) -> dict:
     """
     Demande à l'API d'analyser un cube entier avec ce modèle (route
     POST /inference/cube/{run_id}). L'API répond tout de suite, le calcul
@@ -142,7 +140,7 @@ def lancer_inference_cube(utilisateur, run_id, split, nom_cube) -> dict:
     """
     return appeler_api(
         "POST", f"/inference/cube/{run_id}", utilisateur,
-        donnees={"split": split, "nom_cube": nom_cube},
+        donnees={"dataset": dataset, "split": split, "nom_cube": nom_cube},
     )
 
 

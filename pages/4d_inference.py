@@ -21,7 +21,7 @@ from ui.topnav import configurer_page, render_topnav
 
 
 def main():
-    """Assemble l'en-tête commun, le choix du modèle et les trois cartes : seuil, test et cube."""
+    """Assemble l'en-tête commun, le choix du modèle et les deux onglets : évaluation (seuil, test) et cube."""
     # Configuration de la page (doit être la première commande Streamlit).
     configurer_page("Inférence")
 
@@ -40,16 +40,14 @@ def main():
     if modele is None:
         return
 
-    # Les deux calculs, côte à côte
+    # Deux parties : l'évaluation du modèle, puis l'analyse d'un cube
     st.divider()
-    gauche, droite = st.columns(2)
-    with gauche:
+    onglet_evaluation, onglet_cube = st.tabs(["Evaluation du modèle", "Analyse d'un cube"])
+    with onglet_evaluation:
         carte_calcul(modele["run_id"], "seuil")
-    with droite:
         carte_calcul(modele["run_id"], "test")
-
-    # Analyse d'un cube entier, sur toute la largeur de la page
-    carte_cube(modele)
+    with onglet_cube:
+        carte_cube(modele)
 
 
 main()

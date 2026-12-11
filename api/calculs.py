@@ -227,7 +227,7 @@ def lancer_calcul(run_id: str, etape: str, fraction_test: int, utilisateur: str)
 # Inférence sur un cube
 # ---------------------------------------------------------------------------
 
-def preparer_inference_cube(run_id, split, nom_cube, utilisateur):
+def preparer_inference_cube(run_id, dataset, split, nom_cube, utilisateur):
     """
     Prépare le dossier du calcul (config.json, status.json) et lance le script.
 
@@ -238,15 +238,17 @@ def preparer_inference_cube(run_id, split, nom_cube, utilisateur):
     dossier = DOSSIER_INFERENCES_CUBE / nom
     dossier.mkdir(parents=True, exist_ok=True)
 
-    # Ce fichier est lu par le script : le modèle, le split et le cube
+    # Ce fichier est lu par le script : le modèle, le dataset, le split et le cube
     ecrire_json(dossier / "config.json", {
         "run_id": run_id,
+        "dataset": str(dataset),
         "split": split,
         "nom_cube": nom_cube,
         "utilisateur": utilisateur,
     })
     ecrire_json(dossier / "status.json", {
-        "state": "starting", "run_id": run_id, "split": split, "nom_cube": nom_cube,
+        "state": "starting", "run_id": run_id, "dataset": str(dataset), "split": split,
+        "nom_cube": nom_cube,
     })
 
     processus = lancer_processus(
@@ -257,11 +259,14 @@ def preparer_inference_cube(run_id, split, nom_cube, utilisateur):
     return processus, dossier
 
 
-def lancer_inference_cube(run_id: str, split: str, nom_cube: str, utilisateur: str):
+def lancer_inference_cube(run_id: str, dataset: str, split: str, nom_cube: str, utilisateur: str):
     """
     Lance l'inférence du modèle sur un cube, en arrière-plan, et renvoie
     l'identifiant du job. La réponse est immédiate : le calcul continue après
     le retour.
+
+    dataset : chemin du dataset qui contient le cube (déjà vérifié par l'appelant,
+    voir crud/modeles.py).
 
     Lève ValueError si le split ou le cube n'est pas valide, et CalculEnCours
     si un autre calcul tourne déjà (seuil, test ou autre cube).
@@ -272,7 +277,7 @@ def lancer_inference_cube(run_id: str, split: str, nom_cube: str, utilisateur: s
         raise ValueError("Aucun cube n'a été choisi.")
 
     jobs = get_jobs_collection()
-    parametres = {"run_id": run_id, "split": split, "nom_cube": nom_cube}
+    parametres = {"run_id": run_id, "dataset": str(dataset), "split": split, "nom_cube": nom_cube}
 
     # La vérification et la création du job sont faites ensemble : deux
     # demandes simultanées ne peuvent pas lancer deux calculs
@@ -285,7 +290,7 @@ def lancer_inference_cube(run_id: str, split: str, nom_cube: str, utilisateur: s
         )
 
     try:
-        processus, dossier = preparer_inference_cube(run_id, split, nom_cube, utilisateur)
+        processus, dossier = preparer_inference_cube(run_id, dataset, split, nom_cube, utilisateur)
     except Exception as erreur:
         terminer_job(jobs, job_id, ERREUR, f"Impossible de lancer le calcul : {erreur}")
         raise

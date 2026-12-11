@@ -41,9 +41,24 @@ from modules.jobs import (
     existe_job_actif,
     get_jobs_collection,
 )
+from modules.datasets.chemins import DATASETS_PATH
+from modules.datasets.exploration_dataset import chemin_relatif
 
-# Splits où l'on peut choisir un cube (test en premier : c'est le choix par défaut)
+# Splits où se trouvent les cubes
 SPLITS = ("test", "val", "train")
+
+# Texte ajouté à un cube selon son rôle dans l'entraînement du modèle
+ETIQUETTES_ROLE = {
+    "entrainement": "entraînement",
+    "validation": "validation",
+    "test": "test",
+}
+
+# Avertissement affiché quand le cube choisi a servi à entraîner le modèle
+AVERTISSEMENT_ENTRAINEMENT = (
+    "Ce cube a servi à entraîner le modèle : les résultats seront plus favorables "
+    "qu'avec un cube que le modèle n'a jamais vu."
+)
 
 # Nom du journal écrit dans le dossier de chaque analyse
 NOM_JOURNAL_CUBE = "inference.log"
@@ -102,36 +117,68 @@ def format_gere(format_patches):
     return True, ""
 
 
+def decrire_format(format_patches) -> str:
+    """
+    Décrit un format de patches en français, par exemple "1 ligne sur 100 colonnes"
+    pour w1_h100_sl1_sc100. Un nom illisible est renvoyé tel quel.
+    """
+    correspondance = MOTIF_FORMAT.match(str(format_patches))
+    if correspondance is None:
+        return str(format_patches)
+    n_lines, patch_size = int(correspondance.group(1)), int(correspondance.group(2))
+    lignes = "1 ligne" if n_lines == 1 else f"{n_lines} lignes"
+    return f"{lignes} sur {patch_size} colonnes"
+
+
 # ---------------------------------------------------------------------------
 # Demandes à l'API
 # ---------------------------------------------------------------------------
 
-def lister_cubes_disponibles(run_id, split, utilisateur) -> list:
+def lister_cubes_disponibles(run_id, utilisateur) -> list:
     """
-    Demande à l'API les cubes du dataset de ce modèle, pour un split.
+    Demande à l'API les cubes de tous les datasets autorisés pour l'utilisateur.
 
-    Renvoie la liste des noms (vide si le split n'existe pas). Lève
-    api_client.ErreurApi si l'API refuse ou ne répond pas.
+    Renvoie une liste d'éléments {"dataset", "modele", "cubes"} (voir la route
+    GET /inference/cube/{run_id}/cubes). Lève api_client.ErreurApi si l'API
+    refuse ou ne répond pas.
     """
-    if split not in SPLITS:
-        raise ValueError(f"Split inconnu : {split} (attendu : test, val ou train)")
-    return api_client.lister_cubes_du_modele(utilisateur, run_id, split)["cubes"]
+    return api_client.lister_cubes_autorises(utilisateur, run_id)["datasets"]
 
 
-def demander_analyse(run_id, split, nom_cube, utilisateur):
+def etiquette_cube(cube: dict) -> str:
+    """
+    Renvoie le texte d'un cube dans la liste de choix, par exemple "Avoine1 (entraînement)".
+
+    Le rôle (entraînement, validation, test) n'existe que pour les cubes du dataset du modèle.
+    """
+    etiquette = ETIQUETTES_ROLE.get(cube.get("role"))
+    if etiquette:
+        return f"{cube['nom_cube']} ({etiquette})"
+    return cube["nom_cube"]
+
+
+def nom_dataset(chemin: str) -> str:
+    """Renvoie le nom d'un dataset tel que l'utilisateur le voit : son chemin sans la racine des datasets."""
+    return chemin_relatif(DATASETS_PATH, chemin) if chemin else "?"
+
+
+def demander_analyse(run_id, dataset, split, nom_cube, utilisateur):
     """
     Demande à l'API d'analyser ce cube avec ce modèle (sur le processeur).
 
+    dataset : nom du dataset, tel que la liste des cubes le donne.
     Lève ValueError si une valeur n'est pas valide, et api_client.ErreurApi si
     l'API refuse (calcul déjà en cours, modèle d'un autre utilisateur...) ou ne répond pas.
     """
     if not run_id:
         raise ValueError("Aucun modèle n'a été choisi.")
+    if not dataset:
+        raise ValueError("Aucun dataset n'a été choisi.")
     if split not in SPLITS:
         raise ValueError(f"Split inconnu : {split} (attendu : test, val ou train)")
     if not nom_cube:
         raise ValueError("Aucun cube n'a été choisi.")
-    return api_client.lancer_inference_cube(utilisateur, run_id, split, nom_cube)
+    return api_client.lancer_inference_cube(utilisateur, run_id, dataset, split, nom_cube)
 
 
 def demander_arret_analyse(run_id, utilisateur):
@@ -172,6 +219,7 @@ def construire_inference_cube(job: dict) -> dict:
     return {
         "job_id": job["_id"],
         "run_id": parametres["run_id"],
+        "dataset": parametres.get("dataset"),
         "split": parametres["split"],
         "nom_cube": parametres["nom_cube"],
         "dossier": dossier,
@@ -194,7 +242,7 @@ def lire_inference_cube(run_id: str):
 
     Dictionnaire renvoyé :
         job_id, run_id : identifiants du job et du modèle
-        split, nom_cube : le cube analysé
+        dataset, split, nom_cube : le cube analysé (dataset : chemin complet, absent des anciens calculs)
         dossier       : dossier du calcul, ou None tant que le script n'est pas lancé
         vivant        : True si le calcul tourne
         en_attente    : True si le calcul n'a pas démarré
@@ -278,23 +326,34 @@ def lignes_metriques_cube(resultat: dict) -> list:
     ]
 
 
-def legende_carte(avec_masque: bool) -> list:
+def legende_carte(avec_masque: bool, metriques: dict = None) -> list:
     """
-    Renvoie la légende de la carte : une liste de (couleur, signification).
+    Renvoie la légende de la carte : une liste de (marque, nom, explication).
 
-    Les couleurs sont celles de inference_cube.py. La signification est écrite
-    en toutes lettres : la couleur ne doit jamais être la seule information.
+    marque : la forme dessinée devant le texte ("les_deux", "contour", "remplissage",
+             "hachures" ou "rien") ; nom : le cas, en mots simples (par exemple
+             "Bonne détection") ; explication : entre parenthèses, ce qu'on voit sur
+             la carte et ce que cela veut dire.
+    La forme est dessinée sur la carte avec un motif différent pour chaque
+    information : la couleur n'est jamais la seule différence. Si les métriques sont
+    données, le nombre de patches de chaque cas est ajouté à la fin.
     """
+    def nombre(cle):
+        return f" : {metriques[cle]} patches" if metriques else ""
+
     if avec_masque:
         legende = [
-            ("Violet", "anomalie du masque annoté, détectée par le modèle"),
-            ("Vert", "anomalie du masque annoté, non détectée par le modèle"),
-            ("Cyan", "zone déclarée anormale par le modèle, absente du masque annoté (fausse alarme)"),
+            ("les_deux", "Bonne détection",
+             "(bleu dans un contour jaune : le modèle a trouvé une vraie anomalie)" + nombre("vp")),
+            ("contour", "Anomalie manquée",
+             "(contour jaune sans bleu : le modèle n'a pas vu une vraie anomalie)" + nombre("fn")),
+            ("remplissage", "Fausse alerte",
+             "(bleu sans contour : le modèle signale une anomalie absente du masque)" + nombre("fp")),
         ]
     else:
-        legende = [("Cyan", "zone déclarée anormale par le modèle")]
-    legende.append(("Gris", "zone non analysée (bord que les patches ne couvrent pas)"))
-    legende.append(("Sans couleur", "zone analysée et déclarée normale"))
+        legende = [("remplissage", "Zone anormale", "(bleu : zone déclarée anormale par le modèle)")]
+    legende.append(("hachures", "Zone non analysée", "(hachures grises : bord que les patches ne couvrent pas)"))
+    legende.append(("rien", "Zone normale", "(aucune marque : zone analysée et déclarée normale)"))
     return legende
 
 

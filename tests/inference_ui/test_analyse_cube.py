@@ -1,5 +1,5 @@
 """
-tests/inference_ui/test_analyse_cube.py : tests de l'interface de la carte 3
+tests/inference_ui/test_analyse_cube.py : tests de l'interface de la carte d'analyse d'un cube
 (ui/inference/analyse_cube.py), avec l'outil de test de Streamlit (AppTest).
 
 La page est jouée sans navigateur. L'API et MongoDB sont remplacés par de
@@ -25,6 +25,19 @@ RESULTAT = {
 }
 
 
+# Deux datasets autorisés : celui du modèle (avec des rôles) et un autre
+DATASETS = [
+    {"dataset": "Orge", "modele": False, "cubes": [
+        {"split": "test", "nom_cube": "cube_orge", "role": None},
+    ]},
+    {"dataset": "Avoine", "modele": True, "cubes": [
+        {"split": "test", "nom_cube": "cube_1", "role": "test"},
+        {"split": "val", "nom_cube": "cube_v", "role": "validation"},
+        {"split": "train", "nom_cube": "cube_t", "role": "entrainement"},
+    ]},
+]
+
+
 def fabriquer_png():
     """Une toute petite image PNG valide."""
     from PIL import Image
@@ -41,7 +54,8 @@ def calcul(etat_job="termine", statut=None, vivant=False, arret=False, resultat=
         # Comme le script, qui écrit "done" avec le résultat
         statut.update(state="done", resultat=resultat)
     return {
-        "job_id": "j1", "run_id": "run1", "split": "test", "nom_cube": "cube_1", "dossier": None,
+        "job_id": "j1", "run_id": "run1", "dataset": "/datasets/Avoine", "split": "test",
+        "nom_cube": "cube_1", "dossier": None,
         "vivant": vivant, "en_attente": False, "arret_demande": arret, "etat_job": etat_job,
         "statut": statut, "utilisateur": "alice", "cree_le": None, "demarre_le": None,
         "termine_le": datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc),
@@ -59,7 +73,7 @@ def page(scenario):
     carte.un_calcul_tourne = lambda jobs: scenario.get("autre_calcul", False)
     carte.get_jobs_collection = lambda: None
     carte.lire_journal = lambda dossier, nom_journal=None: "[INFO] journal"
-    carte.charger_cubes = lambda utilisateur, run_id, split: scenario.get("cubes", ["cube_1", "cube_2"])
+    carte.charger_cubes = lambda utilisateur, run_id: scenario["datasets"]
     carte.charger_carte = lambda utilisateur, run_id, date: scenario["png"]
     carte.demander_analyse = lambda *arguments: appels.append(("analyser", arguments))
     carte.demander_arret_analyse = lambda *arguments: appels.append(("arreter", arguments))
@@ -67,7 +81,7 @@ def page(scenario):
 
 
 def jouer(**options):
-    scenario = {"modele": MODELE, "appels": [], "png": fabriquer_png(), **options}
+    scenario = {"modele": MODELE, "appels": [], "png": fabriquer_png(), "datasets": DATASETS, **options}
     at = AppTest.from_function(page, args=(scenario,), default_timeout=20)
     at.session_state["username"] = "alice"
     return at.run(), scenario
@@ -86,23 +100,75 @@ def textes(at):
 def test_carte_neuve_propose_le_choix_et_un_bouton_actif():
     at, _ = jouer()
     assert not at.exception
-    assert [s.label for s in at.selectbox] == ["Split", "Cube"]
-    assert at.selectbox[0].options == ["Test", "Val", "Train"]
+    assert [s.label for s in at.selectbox] == ["Dataset", "Cube"]
     assert bouton(at, "Analyser ce cube").disabled is False
-    assert "une seule ligne" in textes(at)           # la note explicative
     assert "Aucun résultat pour le moment" in textes(at)
 
 
-def test_lancer_envoie_le_split_et_le_cube_choisis():
+def test_le_dataset_du_modele_est_propose_en_premier_et_signale():
+    at, _ = jouer()
+    dataset = at.selectbox[0]
+    assert dataset.options == ["Avoine (dataset du modèle)", "Orge"]
+    assert dataset.value == "Avoine"
+
+
+def test_les_cubes_du_dataset_du_modele_indiquent_leur_role():
+    at, _ = jouer()
+    assert at.selectbox[1].options == ["cube_1 (test)", "cube_v (validation)", "cube_t (entraînement)"]
+
+
+def test_changer_de_dataset_propose_ses_cubes_sans_role():
+    at, _ = jouer()
+    at.selectbox[0].select("Orge")
+    at = at.run()
+    assert at.selectbox[1].options == ["cube_orge"]
+
+
+def test_un_cube_d_entrainement_donne_un_avertissement():
+    at, _ = jouer()
+    assert not at.warning
+    at.selectbox[1].select("cube_t (entraînement)")
+    at = at.run()
+    assert any("a servi à entraîner le modèle" in avertissement.value for avertissement in at.warning)
+
+
+def test_un_cube_de_validation_est_signale_sans_avertissement():
+    at, _ = jouer()
+    at.selectbox[1].select("cube_v (validation)")
+    at = at.run()
+    assert not at.warning
+    assert "calculer le seuil" in textes(at)
+
+
+def test_la_note_explique_le_decoupage_avec_le_format_du_modele():
+    at, _ = jouer()
+    texte = textes(at)
+    assert "de la même taille que ceux utilisés pour entraîner le modèle" in texte
+    assert "1 ligne sur 100 colonnes" in texte
+    assert "seuil du modèle (carte 1)" in texte
+    assert "selon le format de patches" in texte
+    assert "sans recouvrement" not in texte          # l'ancien texte technique a disparu
+
+
+def test_lancer_envoie_le_dataset_le_split_et_le_cube_choisis():
     at, scenario = jouer()
-    at.selectbox[1].select("cube_2")
+    at.selectbox[1].select("cube_v (validation)")
+    at = at.run()
     at = bouton(at, "Analyser ce cube").click().run()
     assert not at.exception
-    assert scenario["appels"] == [("analyser", ("run1", "test", "cube_2", "alice"))]
+    assert scenario["appels"] == [("analyser", ("run1", "Avoine", "val", "cube_v", "alice"))]
+
+
+def test_lancer_sur_un_autre_dataset():
+    at, scenario = jouer()
+    at.selectbox[0].select("Orge")
+    at = at.run()
+    at = bouton(at, "Analyser ce cube").click().run()
+    assert scenario["appels"] == [("analyser", ("run1", "Orge", "test", "cube_orge", "alice"))]
 
 
 def test_une_erreur_de_l_api_est_affichee(monkeypatch):
-    scenario = {"modele": MODELE, "appels": [], "png": fabriquer_png()}
+    scenario = {"modele": MODELE, "appels": [], "png": fabriquer_png(), "datasets": DATASETS}
 
     def page_en_erreur(scenario):
         from modules.api_client import ErreurApi
@@ -116,7 +182,7 @@ def test_une_erreur_de_l_api_est_affichee(monkeypatch):
         carte.lire_derniere_reussite = lambda run_id, etape: {"seuil": 1}
         carte.un_calcul_tourne = lambda jobs: False
         carte.get_jobs_collection = lambda: None
-        carte.charger_cubes = lambda utilisateur, run_id, split: ["cube_1"]
+        carte.charger_cubes = lambda utilisateur, run_id: scenario["datasets"]
         carte.demander_analyse = refuse
         carte.carte_cube(scenario["modele"])
 
@@ -132,7 +198,8 @@ def test_une_erreur_de_l_api_est_affichee(monkeypatch):
     ({"modele": {**MODELE, "format_patches": "w100_h100_sl100_sc100"}}, "patches de 100 lignes"),
     ({"seuil": None}, "Calculez d'abord le seuil"),
     ({"autre_calcul": True}, "en cours sur le serveur"),
-    ({"cubes": []}, "Aucun cube dans le split"),
+    ({"datasets": []}, "Aucun dataset autorisé"),
+    ({"datasets": [{"dataset": "Avoine", "modele": True, "cubes": []}]}, "Aucun cube dans ce dataset"),
 ])
 def test_le_bouton_est_bloque_avec_une_explication(options, morceau):
     at, _ = jouer(**options)
@@ -148,7 +215,7 @@ def test_calcul_en_cours_montre_la_progression_et_l_arret():
     assert [b.label for b in at.button] == ["Arrêter le calcul"]
     assert not at.selectbox                                # plus de choix pendant le calcul
     assert len(at.get("progress")) == 1
-    assert "cube_1" in textes(at)
+    assert "cube_1" in textes(at) and "Avoine" in textes(at)
     at = at.button[0].click().run()
     assert scenario["appels"] == [("arreter", ("run1", "alice"))]
 
@@ -166,12 +233,17 @@ def test_resultat_avec_masque_montre_chiffres_legende_et_telechargement():
     assert not at.exception
     assert not at.error
     texte = textes(at)
-    assert "2088 (23,2 %)" in texte
+    # Les trois chiffres clés sont dans des tuiles, et ne sont pas répétés dans le texte
+    assert [m.value for m in at.metric] == ["9000", "2088 (23,2 %)", "3 min 57 s"]
+    assert "2088 (23,2 %)" not in texte and "Durée du calcul" not in texte
+    assert "Taille du cube" in texte and "1000 lignes, 900 colonnes" in texte
     assert "Métriques sur les patches" in texte and "0.8590" in texte
-    assert "Vrais positifs : 1799" in texte
+    assert "| 1799 | 289 | 5936 | 976 |" in texte
     # Légende en toutes lettres, avec le masque
-    assert "**Violet** : anomalie du masque annoté, détectée" in texte
-    assert "**Gris**" in texte
+    assert "Bonne détection</b> (bleu dans un contour jaune" in texte and ": 1799 patches" in texte
+    assert "Anomalie manquée</b> (contour jaune sans bleu" in texte and ": 976 patches" in texte
+    assert "Fausse alerte</b> (bleu sans contour" in texte and ": 289 patches" in texte
+    assert "Zone non analysée</b> (hachures grises" in texte
     assert len(at.get("image")) == 1
     assert [b.label for b in at.button] == ["Analyser un autre cube"]
     assert len(at.get("download_button")) == 1
@@ -185,7 +257,8 @@ def test_resultat_sans_masque_n_affiche_pas_de_metriques():
     texte = textes(at)
     assert "pas de masque annoté" in texte
     assert "Métriques sur les patches" not in texte
-    assert "absente du masque annoté" not in texte      # la légende sans masque est plus courte
+    assert "Fausse alerte" not in texte                 # la légende sans masque est plus courte
+    assert "contour jaune" not in texte
 
 
 def test_une_erreur_garde_le_dernier_bon_resultat():
@@ -194,7 +267,7 @@ def test_une_erreur_garde_le_dernier_bon_resultat():
     at, _ = jouer(courant=echec, reussite=reussite)
     assert not at.exception
     assert any("Cube introuvable" in erreur.value for erreur in at.error)
-    assert "2088" in textes(at)
+    assert [m.value for m in at.metric][1] == "2088 (23,2 %)"
 
 
 def test_carte_indisponible_ne_plante_pas():
@@ -212,12 +285,12 @@ def test_carte_indisponible_ne_plante_pas():
         carte.lire_derniere_reussite = lambda run_id, etape: {"seuil": 1}
         carte.un_calcul_tourne = lambda jobs: False
         carte.get_jobs_collection = lambda: None
-        carte.charger_cubes = lambda utilisateur, run_id, split: ["cube_1"]
+        carte.charger_cubes = lambda utilisateur, run_id: scenario["datasets"]
         carte.charger_carte = indisponible
         carte.lire_journal = lambda dossier, nom_journal=None: ""
         carte.carte_cube(scenario["modele"])
 
-    at = AppTest.from_function(page_sans_carte, args=({"modele": MODELE, "courant": reussite},), default_timeout=20)
+    at = AppTest.from_function(page_sans_carte, args=({"modele": MODELE, "courant": reussite, "datasets": DATASETS},), default_timeout=20)
     at.session_state["username"] = "alice"
     at = at.run()
     assert not at.exception

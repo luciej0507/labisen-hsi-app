@@ -1,7 +1,7 @@
 """
 api/routers/inference_cube.py : les routes de l'analyse d'un cube entier.
 
-  GET  /inference/cube/{run_id}/cubes      liste des cubes du dataset du modèle
+  GET  /inference/cube/{run_id}/cubes      cubes des datasets autorisés pour l'utilisateur
   POST /inference/cube/{run_id}            lance l'analyse (processeur)
   POST /inference/cube/{run_id}/arreter    arrête l'analyse en cours
   GET  /inference/cube/{run_id}/carte      image du dernier cube analysé
@@ -26,16 +26,15 @@ journal = logging.getLogger("api")
 
 
 @router.get("/inference/cube/{run_id}/cubes")
-def lister_cubes(
-    run_id: str,
-    split: Literal["train", "val", "test"] = "test",
-    utilisateur: str = Depends(utilisateur_courant),
-):
-    """Renvoie les noms des cubes d'un split du dataset du modèle (liste vide si le split n'existe pas)."""
+def lister_cubes(run_id: str, utilisateur: str = Depends(utilisateur_courant)):
+    """
+    Renvoie les cubes de tous les datasets autorisés pour l'utilisateur, avec le
+    rôle des cubes du dataset du modèle (entraînement, validation ou test).
+    """
     try:
         modeles.verifier_proprietaire(run_id, utilisateur)
-        cubes = modeles.lister_cubes_du_modele(run_id, split)
-        return {"run_id": run_id, "split": split, "cubes": cubes}
+        datasets = modeles.lister_cubes_autorises(run_id, utilisateur)
+        return {"run_id": run_id, "datasets": datasets}
     except PermissionError as erreur:
         raise HTTPException(status_code=403, detail=str(erreur))
     except ValueError as erreur:
@@ -56,15 +55,19 @@ def lancer_inference_cube(
     réponse est immédiate : le calcul continue en arrière-plan et son
     avancement est suivi dans l'application.
 
-    Le dataset est celui du modèle. Un seul calcul à la fois : 409 si un autre
+    Le cube peut venir de n'importe quel dataset autorisé pour l'utilisateur
+    (pas seulement celui de l'entraînement). Un seul calcul à la fois : 409 si un autre
     tourne déjà (seuil, test ou autre cube).
     """
     try:
         modeles.verifier_proprietaire(run_id, utilisateur)
-        job_id = modeles.lancer_inference_cube(run_id, demande.split, demande.nom_cube, utilisateur)
+        job_id = modeles.lancer_inference_cube(
+            run_id, demande.dataset, demande.split, demande.nom_cube, utilisateur
+        )
         return {
             "job_id": str(job_id),
             "run_id": run_id,
+            "dataset": demande.dataset,
             "split": demande.split,
             "nom_cube": demande.nom_cube,
         }

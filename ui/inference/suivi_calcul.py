@@ -1,4 +1,4 @@
-"""Interface de la page Inférence : choix du modèle et deux cartes de calcul.
+"""Interface de la page Inférence : choix du modèle et deux cartes de calcul (onglet Évaluation du modèle).
 
 Logique métier dans modules/apprentissage/gestion_evaluation.py.
 
@@ -59,6 +59,15 @@ EXPLICATIONS = {
         "Le modèle est appliqué au CSV test, puis les métriques (accuracy, "
         "F1, AUC...) sont calculées avec le dernier seuil calculé."
     ),
+}
+# Texte qui décrit la figure (alternative textuelle) et nom du fichier téléchargé
+DESCRIPTIONS_FIGURE = {
+    ETAPE_SEUIL: "Répartition des scores des patches normaux et anormaux du CSV val, avec le seuil retenu.",
+    ETAPE_TEST: "Courbe ROC, courbe précision-rappel et matrice de confusion obtenues sur le CSV test.",
+}
+NOMS_FICHIER_FIGURE = {
+    ETAPE_SEUIL: "figure_seuil.png",
+    ETAPE_TEST: "figure_test.png",
 }
 BOUTONS = {
     ETAPE_SEUIL: ("Lancer le calcul du seuil", "Recalculer le seuil"),
@@ -143,20 +152,32 @@ def charger_figure(utilisateur, run_id, etape, date_calcul):
 
 
 def afficher_figure(run_id, etape, reussite):
-    """Affiche la figure du dernier calcul réussi : répartition des scores (seuil) ou courbes (test)."""
-    with st.expander("Figure", expanded=True):
-        try:
-            image = charger_figure(
-                st.session_state.get("username"), run_id, etape, reussite["termine_le"]
-            )
-        except ErreurApi as erreur:
-            st.caption(f"Figure indisponible : {erreur}")
-        else:
-            st.image(image, width="stretch")
+    """Affiche la figure du dernier calcul réussi, avec un bouton pour la télécharger."""
+    try:
+        image = charger_figure(
+            st.session_state.get("username"), run_id, etape, reussite["termine_le"]
+        )
+    except ErreurApi as erreur:
+        st.caption(f"Figure indisponible : {erreur}")
+        return
+
+    st.image(image, caption=DESCRIPTIONS_FIGURE[etape], width="stretch")
+    st.download_button(
+        "Télécharger la figure (PNG)",
+        data=image,
+        file_name=NOMS_FICHIER_FIGURE[etape],
+        mime="image/png",
+        key=f"inf_telechargement_{etape}",
+    )
 
 
-def afficher_resultat(run_id, etape, reussite):
-    """Affiche les chiffres et la figure du dernier calcul réussi, avec sa date."""
+def afficher_chiffres(etape, reussite):
+    """
+    Affiche les chiffres du dernier calcul réussi, avec sa date.
+
+    Seuil : la liste des chiffres. Test : cinq tuiles (une par métrique), puis le seuil
+    et le nombre de patches sur une ligne : chaque chiffre n'est écrit qu'une fois.
+    """
     if reussite is None:
         st.caption("Aucun résultat pour le moment.")
         return
@@ -172,23 +193,27 @@ def afficher_resultat(run_id, etape, reussite):
             "anormaux. Le modèle sépare mal les patches normaux et anormaux."
         )
 
-    lignes = lignes_resultat(etape, resultat)
-    if etape == ETAPE_TEST:
-        # Test : un bandeau de chiffres clés
-        colonnes = st.columns(3)
-        for colonne, (nom, valeur) in zip(colonnes, lignes[1:4]):
+    lignes = dict(lignes_resultat(etape, resultat))
+    if etape == ETAPE_SEUIL:
+        st.markdown("  \n".join(f":gray[{nom}] : **{valeur}**" for nom, valeur in lignes.items()))
+        return
+
+    # Test : tuiles des métriques, deux par ligne
+    metriques = [(nom, valeur) for nom, valeur in lignes.items() if nom not in ("Seuil", "Patches évalués")]
+    for debut in range(0, len(metriques), 2):
+        for colonne, (nom, valeur) in zip(st.columns(2), metriques[debut:debut + 2]):
             colonne.metric(nom, valeur, border=True)
-    # Dans tous les cas, la liste complète
-    st.markdown("  \n".join(f":gray[{nom}] : **{valeur}**" for nom, valeur in lignes))
+    if lignes:
+        st.markdown(f"Seuil : **{lignes['Seuil']}**  \nPatches évalués : **{lignes['Patches évalués']}**")
 
-    # Matrice de confusion du test
-    if etape == ETAPE_TEST and resultat:
-        st.caption(
-            f"Vrais positifs : {resultat['vp']} | Faux positifs : {resultat['fp']} | "
-            f"Vrais négatifs : {resultat['vn']} | Faux négatifs : {resultat['fn']}"
-        )
 
-    afficher_figure(run_id, etape, reussite)
+def afficher_matrice(resultat):
+    """Affiche les nombres de vrais et faux positifs et négatifs du test, en texte (alternative à la matrice de confusion)."""
+    st.markdown(
+        "| Vrais positifs | Faux positifs | Vrais négatifs | Faux négatifs |\n"
+        "|:---:|:---:|:---:|:---:|\n"
+        f"| {resultat['vp']} | {resultat['fp']} | {resultat['vn']} | {resultat['fn']} |"
+    )
 
 
 def boutons(run_id, etape, evaluation, actif, reussite_seuil):
@@ -257,11 +282,20 @@ def contenu_carte(run_id, etape, etait_actif):
         if etat == "en_cours":
             barre_progression(evaluation["statut"])
 
-    # Le dernier bon résultat reste affiché même si un nouveau calcul échoue
-    afficher_resultat(run_id, etape, lire_derniere_reussite(run_id, etape))
-
-    reussite_seuil = lire_derniere_reussite(run_id, ETAPE_SEUIL)
-    boutons(run_id, etape, evaluation, actif, reussite_seuil)
+    # Le dernier bon résultat reste affiché même si un nouveau calcul échoue.
+    # Chiffres et boutons dans la colonne étroite, figure dans la colonne large.
+    reussite = lire_derniere_reussite(run_id, etape)
+    reussite_seuil = reussite if etape == ETAPE_SEUIL else lire_derniere_reussite(run_id, ETAPE_SEUIL)
+    gauche, droite = st.columns([1, 2], gap="large")
+    with gauche:
+        afficher_chiffres(etape, reussite)
+        boutons(run_id, etape, evaluation, actif, reussite_seuil)
+    with droite:
+        if reussite is not None:
+            afficher_figure(run_id, etape, reussite)
+            resultat = reussite["statut"].get("resultat")
+            if etape == ETAPE_TEST and resultat:
+                afficher_matrice(resultat)
 
     if evaluation is not None:
         with st.expander("Journal"):

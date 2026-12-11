@@ -54,7 +54,10 @@ def commandes(monkeypatch):
 
 
 def lancer(**options):
-    parametres = {"run_id": "run1", "split": "test", "nom_cube": "cube_1", "utilisateur": "alice"}
+    parametres = {
+        "run_id": "run1", "dataset": "/datasets/Avoine", "split": "test",
+        "nom_cube": "cube_1", "utilisateur": "alice",
+    }
     return calculs.lancer_inference_cube(**{**parametres, **options})
 
 
@@ -72,16 +75,21 @@ def test_lancer_cree_un_job_en_cours(commandes, jobs, tmp_path):
     assert job["cle"] == "run1/cube"
     assert job["utilisateur"] == "alice"
     assert job["pid"] == FauxProcessus.pid
-    assert job["parametres"] == {"run_id": "run1", "split": "test", "nom_cube": "cube_1"}
+    assert job["parametres"] == {
+        "run_id": "run1", "dataset": "/datasets/Avoine", "split": "test", "nom_cube": "cube_1",
+    }
     assert job["dossier"].startswith(str(tmp_path / "inferences_cube"))
 
 
 def test_le_dossier_du_calcul_contient_la_demande(commandes, jobs, tmp_path):
-    job_id = lancer(split="val", nom_cube="UseCase_(A)_1")
+    job_id = lancer(dataset="/datasets/Blé", split="val", nom_cube="UseCase_(A)_1")
     dossier = tmp_path / "inferences_cube" / file_jobs.lire_job(jobs, job_id)["dossier"].split("/")[-1]
 
     config = lire_json(dossier / "config.json")
-    assert config == {"run_id": "run1", "split": "val", "nom_cube": "UseCase_(A)_1", "utilisateur": "alice"}
+    assert config == {
+        "run_id": "run1", "dataset": "/datasets/Blé", "split": "val",
+        "nom_cube": "UseCase_(A)_1", "utilisateur": "alice",
+    }
     assert lire_json(dossier / "status.json")["state"] == "starting"
 
 

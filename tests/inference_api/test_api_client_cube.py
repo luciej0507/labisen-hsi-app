@@ -46,22 +46,22 @@ def fausse_api(monkeypatch, code, contenu):
     return recues
 
 
-def test_lancer_envoie_le_split_et_le_cube(monkeypatch):
+def test_lancer_envoie_le_dataset_le_split_et_le_cube(monkeypatch):
     recues = fausse_api(monkeypatch, 202, {"job_id": "j1"})
 
-    reponse = api_client.lancer_inference_cube("alice", "abc", "val", "cube_1")
+    reponse = api_client.lancer_inference_cube("alice", "abc", "Avoine", "val", "cube_1")
 
     assert reponse["job_id"] == "j1"
     assert recues[0]["methode"] == "POST"
     assert recues[0]["url"].endswith("/inference/cube/abc")
-    assert recues[0]["json"] == {"split": "val", "nom_cube": "cube_1"}
+    assert recues[0]["json"] == {"dataset": "Avoine", "split": "val", "nom_cube": "cube_1"}
 
 
 def test_lister_les_cubes(monkeypatch):
-    recues = fausse_api(monkeypatch, 200, {"cubes": ["cube_1"]})
-    assert api_client.lister_cubes_du_modele("alice", "abc", "val") == {"cubes": ["cube_1"]}
+    recues = fausse_api(monkeypatch, 200, {"datasets": []})
+    assert api_client.lister_cubes_autorises("alice", "abc") == {"datasets": []}
     assert recues[0]["methode"] == "GET"
-    assert recues[0]["url"].endswith("/inference/cube/abc/cubes?split=val")
+    assert recues[0]["url"].endswith("/inference/cube/abc/cubes")
 
 
 def test_arreter(monkeypatch):
@@ -80,4 +80,4 @@ def test_lire_la_carte_renvoie_les_octets(monkeypatch):
 def test_un_calcul_deja_en_cours_donne_un_message_clair(monkeypatch):
     fausse_api(monkeypatch, 409, {"detail": "Un calcul est déjà en cours."})
     with pytest.raises(ErreurApi, match="déjà en cours"):
-        api_client.lancer_inference_cube("alice", "abc", "test", "cube_1")
+        api_client.lancer_inference_cube("alice", "abc", "Avoine", "test", "cube_1")

@@ -5,14 +5,16 @@ Utilisation : python inference_cube.py --dossier <dossier_du_calcul>
 
 Le dossier du calcul contient config.json, écrit par l'API :
 
-    {"run_id": "...", "split": "test", "nom_cube": "..."}
+    {"run_id": "...", "dataset": "...", "split": "test", "nom_cube": "..."}
 
     run_id   : identifiant du run MLflow qui contient le modèle
+    dataset  : chemin du dataset qui contient le cube (celui du modèle si absent)
     split    : split du dataset où se trouve le cube (train, val ou test)
     nom_cube : nom du cube, sans extension (comme dans lister_cubes)
 
-Le dataset et le format des patches sont lus dans les paramètres du run MLflow
-(dataset et format_patches). Le seuil est celui enregistré par l'étape "seuil".
+Le format des patches est lu dans les paramètres du run MLflow (format_patches).
+Le seuil est celui enregistré par l'étape "seuil". Le cube peut venir d'un autre
+dataset que celui de l'entraînement, à condition d'avoir le même nombre de bandes.
 
 Le script :
   1. lit le cube, la photo RGB et le masque annoté s'il existe ;
@@ -26,11 +28,10 @@ Il écrit dans le dossier du calcul :
     scores.csv  : une ligne par patch (position, score, décision, label)
     carte.png   : la photo RGB avec les zones colorées
 
-Couleurs de carte.png :
-    sans masque : cyan = patch prédit anormal
-    avec masque : cyan = prédit anormal, vert = anormal d'après le masque,
-                  violet = les deux
-    gris        : zones non analysées (bords que les patches ne couvrent pas)
+Carte carte.png (voir carte_cube.py) :
+    remplissage bleu ciel : patch déclaré anormal par le modèle
+    contour jaune         : anomalie du masque annoté (s'il existe)
+    hachures grises       : zones non analysées (bords que les patches ne couvrent pas)
 
 Pour l'instant, seuls les formats avec n_lines = 1 et sans recouvrement
 (par exemple w1_h100_sl1_sc100) sont gérés.
@@ -38,6 +39,7 @@ Pour l'instant, seuls les formats avec n_lines = 1 et sans recouvrement
 Test à la main, depuis la racine du projet, dans le conteneur de l'API :
     mkdir -p /tmp/calcul_cube
     echo '{"run_id": "...", "split": "test", "nom_cube": "..."}' > /tmp/calcul_cube/config.json
+    (ajouter "dataset" pour analyser un cube d'un autre dataset que celui du modèle)
     python modules/apprentissage/inference/inference_cube.py --dossier /tmp/calcul_cube
 """
 
@@ -61,6 +63,8 @@ import torch
 from torchvision.io import read_image, write_png
 
 from modules.apprentissage.entrainement.dataloader_patches import normalize_cube_per_band
+from modules.apprentissage.inference.carte_cube import fabriquer_image
+from modules.apprentissage.inference.entete_cube import verifier_meme_nb_bandes
 from modules.apprentissage.evaluation import mlflow_run
 from modules.apprentissage.evaluation.evaluer_mlflow import (
     creer_progression,
@@ -86,15 +90,6 @@ from modules.apprentissage.patching.data_utils import (
 
 # Nombre de patches envoyés ensemble au modèle
 TAILLE_LOT = 32
-
-# Couleurs (rouge, vert, bleu) et opacités de la carte (mêmes que dans inference_1cube.py)
-COULEUR_PREDIT = (0, 255, 255)
-COULEUR_VERITE = (10, 250, 10)
-COULEUR_LES_DEUX = (150, 0, 150)
-COULEUR_NON_COUVERT = (128, 128, 128)
-OPACITE_PREDICTIONS = 0.5
-OPACITE_COMPARAISON = 0.3
-OPACITE_NON_COUVERT = 0.6
 
 # Valeur des pixels anormaux dans le masque annoté
 VALEUR_ANORMAL = 255
@@ -152,6 +147,27 @@ def chemins_du_cube(dataset, split, nom_cube):
     if rgb is None:
         raise FileNotFoundError(f"Photo RGB introuvable pour le cube {nom_cube}")
     return {"hdr": hdr, "rgb": rgb, "masque": masque}
+
+
+def verifier_bandes(dataset, split, nom_cube, dataset_modele):
+    """
+    Vérifie que le cube a autant de bandes que les cubes du dataset du modèle.
+
+    Sans cette vérification, un cube d'un autre dataset pourrait faire échouer
+    le modèle avec une erreur peu claire. Rien à vérifier si le cube vient du
+    dataset du modèle. Lève ValueError si le nombre de bandes diffère.
+    """
+    if Path(dataset) == Path(dataset_modele):
+        return
+
+    # Cube de référence : le premier cube du dataset du modèle
+    for split_reference in ("train", "val", "test"):
+        cubes = lister_cubes(str(dataset_modele), split_reference)
+        if cubes:
+            reference = chemins_du_cube(str(dataset_modele), split_reference, cubes[0])
+            cube = chemins_du_cube(str(dataset), split, nom_cube)
+            verifier_meme_nb_bandes(cube["hdr"], reference["hdr"])
+            return
 
 
 def charger_donnees(dataset, split, nom_cube):
@@ -294,32 +310,6 @@ def construire_cartes(positions, decisions, hauteur, largeur, parametres):
     return predit, couvert
 
 
-def colorier(image, zone, couleur, opacite):
-    """Mélange une couleur avec l'image, sur les pixels de la zone (booléens)."""
-    melange = opacite * np.array(couleur) + (1 - opacite) * image[zone]
-    image[zone] = melange.astype(np.uint8)
-
-
-def fabriquer_image(rgb, predit, couvert, verite):
-    """
-    Superpose les zones colorées à la photo RGB.
-
-    verite : pixels anormaux d'après le masque (booléens), ou None sans masque.
-    """
-    image = rgb.copy()
-
-    # Les zones non analysées sont grisées
-    colorier(image, ~couvert, COULEUR_NON_COUVERT, OPACITE_NON_COUVERT)
-
-    if verite is None:
-        colorier(image, predit, COULEUR_PREDIT, OPACITE_PREDICTIONS)
-    else:
-        colorier(image, predit & ~verite, COULEUR_PREDIT, OPACITE_COMPARAISON)
-        colorier(image, verite & ~predit, COULEUR_VERITE, OPACITE_COMPARAISON)
-        colorier(image, predit & verite, COULEUR_LES_DEUX, OPACITE_COMPARAISON)
-    return image
-
-
 def enregistrer_image(image, chemin):
     """Enregistre une image numpy (hauteur, largeur, 3) en PNG."""
     tensor = torch.from_numpy(image).permute(2, 0, 1).contiguous()
@@ -375,8 +365,11 @@ def executer(dossier: Path) -> dict:
             raise ValueError("Le seuil de ce modèle n'est pas encore calculé : lancez d'abord le seuil.")
         seuil = stocke["seuil"]
 
-        dataset = verifier_dataset(parametres_run["dataset"])
+        # Le dataset du cube (celui du modèle si la demande n'en donne pas)
+        dataset_modele = verifier_dataset(parametres_run["dataset"])
+        dataset = verifier_dataset(config.get("dataset") or parametres_run["dataset"])
         parametres = lire_format(parametres_run["format_patches"])
+        verifier_bandes(dataset, split, nom_cube, dataset_modele)
 
         # Cube et découpage
         ecrire_journal(f"[INFO] Lecture du cube {nom_cube} (split {nom_split(split)})")

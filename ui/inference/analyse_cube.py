@@ -10,6 +10,8 @@ calcul, sa progression, son résultat, la carte et le journal. Tant que le
 calcul est actif, la carte se rafraîchit toute seule (comme les cartes 1 et 2).
 """
 
+from html import escape
+
 import streamlit as st
 
 from modules.accueil_user import formater_date
@@ -21,11 +23,13 @@ from modules.apprentissage.gestion_evaluation import (
     lire_journal,
 )
 from modules.apprentissage.gestion_inference_cube import (
+    AVERTISSEMENT_ENTRAINEMENT,
     NOM_JOURNAL_CUBE,
-    SPLITS,
+    decrire_format,
     demander_analyse,
     demander_arret_analyse,
     description_carte,
+    etiquette_cube,
     format_gere,
     legende_carte,
     lignes_metriques_cube,
@@ -34,6 +38,7 @@ from modules.apprentissage.gestion_inference_cube import (
     lire_derniere_reussite_cube,
     lire_inference_cube,
     lister_cubes_disponibles,
+    nom_dataset,
     nom_fichier_carte,
     un_calcul_tourne,
 )
@@ -41,25 +46,45 @@ from modules.jobs import get_jobs_collection
 from ui.inference.suivi_calcul import (
     INTERVALLE_SUIVI,
     LIBELLES_ETAT,
+    afficher_matrice,
     barre_progression,
     messages_etat,
 )
 
-TITRE = "3. Analyse d'un cube"
+TITRE = "Analyse d'un cube"
 
 EXPLICATION = (
     "Le modèle est appliqué à tous les patches d'un cube, puis les zones "
     "déclarées anormales sont superposées à la photo RGB du cube."
 )
 
-# Note qui prévient l'utilisateur des limites de cette analyse
-NOTE = """
+
+def texte_note(format_patches):
+    """Renvoie la note qui prévient l'utilisateur de ce que fait l'analyse (le format vient du modèle choisi)."""
+    return f"""
 **À savoir avant de lancer l'analyse**
-- Le cube est découpé en patches d'**une seule ligne**, **sans recouvrement** : chaque ligne du cube est jugée séparément. La carte peut donc être rayée (une ligne déclarée anormale à côté d'une ligne normale).
+
+Le cube sera découpé en patches, de la même taille que ceux utilisés pour entraîner le modèle (ici : {decrire_format(format_patches)}).
 - Un patch est déclaré anormal si son score atteint le seuil du modèle (carte 1).
-- Les colonnes qui ne forment pas un patch complet sur le bord droit du cube ne sont pas analysées : elles sont grisées sur la carte.
-- Le calcul dure plusieurs minutes, et un seul calcul (seuil, test ou cube) peut tourner à la fois sur le serveur.
+- Les colonnes qui ne forment pas un patch complet sur le bord droit du cube ne sont pas analysées : elles sont hachurées sur la carte.
+- Le calcul peut durer plusieurs minutes, selon le format de patches.
 """
+
+
+# Couleurs des formes de la légende (les mêmes que sur la carte, voir carte_cube.py)
+FOND_VIGNETTE = "#6b5a4a"
+BLEU = "rgba(86,180,233,0.6)"
+HACHURES = "repeating-linear-gradient(45deg, rgba(128,128,128,0.85) 0 4px, transparent 4px 8px)"
+STYLES_VIGNETTE = {
+    "remplissage": f"background: linear-gradient({BLEU}, {BLEU}), {FOND_VIGNETTE};",
+    "contour": f"background: {FOND_VIGNETTE}; border: 3px solid #F0E442; box-shadow: 0 0 0 1px #000;",
+    "les_deux": (
+        f"background: linear-gradient({BLEU}, {BLEU}), {FOND_VIGNETTE}; "
+        "border: 3px solid #F0E442; box-shadow: 0 0 0 1px #000;"
+    ),
+    "hachures": f"background: {HACHURES}, {FOND_VIGNETTE};",
+    "rien": f"background: {FOND_VIGNETTE};",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -67,12 +92,12 @@ NOTE = """
 # ---------------------------------------------------------------------------
 
 @st.cache_data(show_spinner=False, ttl=60)
-def charger_cubes(utilisateur, run_id, split):
+def charger_cubes(utilisateur, run_id):
     """
-    Demande à l'API la liste des cubes d'un split (gardée une minute : la page
+    Demande à l'API les cubes des datasets autorisés (gardés une minute : la page
     se recharge souvent). Une erreur de l'API n'est pas mise en mémoire.
     """
-    return lister_cubes_disponibles(run_id, split, utilisateur)
+    return lister_cubes_disponibles(run_id, utilisateur)
 
 
 @st.cache_data(show_spinner=False, max_entries=10)
@@ -92,27 +117,51 @@ def charger_carte(utilisateur, run_id, date_calcul):
 
 def choisir_cube(run_id, utilisateur):
     """
-    Affiche le choix du split et du cube. Renvoie (split, nom du cube), le nom
-    valant None s'il n'y a aucun cube à proposer.
+    Affiche le choix du dataset et du cube. Renvoie (dataset, cube) : le nom du
+    dataset et le dictionnaire du cube ({"split", "nom_cube", "role"}), le cube
+    valant None s'il n'y a rien à proposer.
     """
-    colonnes = st.columns(2)
-    split = colonnes[0].selectbox(
-        "Split", SPLITS, format_func=str.capitalize, key=f"inf_cube_split_{run_id}"
-    )
-
     try:
-        cubes = charger_cubes(utilisateur, run_id, split)
+        datasets = charger_cubes(utilisateur, run_id)
     except ErreurApi as erreur:
         st.error(f"Liste des cubes indisponible : {erreur}")
-        return split, None
+        return None, None
 
+    if not datasets:
+        st.caption("Aucun dataset autorisé et complet : demandez l'accès à un dataset à l'administrateur.")
+        return None, None
+
+    # Le dataset d'entraînement du modèle est proposé en premier
+    datasets = sorted(datasets, key=lambda element: not element["modele"])
+    colonnes = st.columns(2)
+    par_nom = {element["dataset"]: element for element in datasets}
+    dataset = colonnes[0].selectbox(
+        "Dataset",
+        list(par_nom),
+        format_func=lambda nom: nom + (" (dataset du modèle)" if par_nom[nom]["modele"] else ""),
+        key=f"inf_cube_dataset_{run_id}",
+    )
+
+    cubes = par_nom[dataset]["cubes"]
     if not cubes:
-        colonnes[1].caption(f"Aucun cube dans le split {split} de ce dataset.")
-        return split, None
+        colonnes[1].caption("Aucun cube dans ce dataset.")
+        return dataset, None
 
-    # La clé contient le split : changer de split remet le choix à zéro
-    nom_cube = colonnes[1].selectbox("Cube", cubes, key=f"inf_cube_nom_{run_id}_{split}")
-    return split, nom_cube
+    # La clé contient le dataset : changer de dataset remet le choix à zéro
+    position = colonnes[1].selectbox(
+        "Cube",
+        range(len(cubes)),
+        format_func=lambda i: etiquette_cube(cubes[i]),
+        key=f"inf_cube_nom_{run_id}_{dataset}",
+    )
+    cube = cubes[position]
+
+    # Un cube vu par le modèle donne des résultats trop favorables
+    if cube.get("role") == "entrainement":
+        st.warning(AVERTISSEMENT_ENTRAINEMENT)
+    elif cube.get("role") == "validation":
+        st.caption("Ce cube a servi à calculer le seuil du modèle.")
+    return dataset, cube
 
 
 def raison_de_blocage(modele):
@@ -135,7 +184,7 @@ def boutons(modele, utilisateur, evaluation, actif):
     run_id = modele["run_id"]
 
     if actif:
-        st.caption(f"Analyse en cours : {evaluation['nom_cube']} (split {evaluation['split']}).")
+        st.caption(f"Analyse en cours : {evaluation['nom_cube']} (dataset {nom_dataset(evaluation['dataset'])}).")
         # Une fois l'arrêt demandé, le bouton n'a plus lieu d'être
         if not evaluation["arret_demande"]:
             if st.button("Arrêter le calcul", key=f"inf_cube_arret_{run_id}"):
@@ -147,7 +196,7 @@ def boutons(modele, utilisateur, evaluation, actif):
                     st.rerun()
         return
 
-    split, nom_cube = choisir_cube(run_id, utilisateur)
+    dataset, cube = choisir_cube(run_id, utilisateur)
 
     raison = raison_de_blocage(modele)
     if raison:
@@ -155,11 +204,11 @@ def boutons(modele, utilisateur, evaluation, actif):
 
     deja_fait = evaluation is not None and evaluation["etat_job"] == "termine"
     texte = "Analyser un autre cube" if deja_fait else "Analyser ce cube"
-    bloque = raison is not None or nom_cube is None
+    bloque = raison is not None or cube is None
 
     if st.button(texte, key=f"inf_cube_lancer_{run_id}", type="primary", disabled=bloque):
         try:
-            demander_analyse(run_id, split, nom_cube, utilisateur)
+            demander_analyse(run_id, dataset, cube["split"], cube["nom_cube"], utilisateur)
         except (ValueError, ErreurApi) as erreur:
             st.error(f"Impossible de lancer le calcul : {erreur}")
         else:
@@ -171,27 +220,43 @@ def boutons(modele, utilisateur, evaluation, actif):
 # Résultat
 # ---------------------------------------------------------------------------
 
+def afficher_legende(resultat):
+    """
+    Affiche la légende en texte, avec devant chaque ligne une petite vignette qui
+    reprend la forme dessinée sur la carte. Le texte dit tout : la vignette ne fait que l'illustrer.
+    """
+    st.markdown("**Légende**")
+    lignes = []
+    for marque, nom, sens in legende_carte(resultat["avec_masque"], resultat.get("metriques")):
+        vignette = (
+            f'<span aria-hidden="true" style="flex: none; width: 22px; height: 22px; '
+            f'box-sizing: border-box; margin-top: 2px; {STYLES_VIGNETTE[marque]}"></span>'
+        )
+        texte = f"<span><b>{escape(nom)}</b> {escape(sens)}</span>"
+        lignes.append(f'<div style="display: flex; gap: 0.7rem; margin-bottom: 0.8rem;">{vignette}{texte}</div>')
+    st.markdown("".join(lignes), unsafe_allow_html=True)
+
+
 def afficher_carte(run_id, utilisateur, reussite, resultat):
-    """Affiche l'image du dernier cube analysé, sa légende en texte et un bouton de téléchargement."""
+    """Affiche l'image du dernier cube analysé à gauche, sa légende à droite, et un bouton de téléchargement."""
     try:
         image = charger_carte(utilisateur, run_id, reussite["termine_le"])
     except ErreurApi as erreur:
         st.caption(f"Carte indisponible : {erreur}")
         return
 
-    st.image(image, caption=description_carte(reussite["nom_cube"], resultat), width="stretch")
-
-    # La légende est écrite : la couleur n'est jamais la seule information
-    st.markdown("**Légende**")
-    st.markdown("\n".join(f"- **{couleur}** : {sens}" for couleur, sens in legende_carte(resultat["avec_masque"])))
-
-    st.download_button(
-        "Télécharger la carte (PNG)",
-        data=image,
-        file_name=nom_fichier_carte(reussite["nom_cube"]),
-        mime="image/png",
-        key=f"inf_cube_telechargement_{run_id}",
-    )
+    gauche, droite = st.columns([2, 1], gap="large")
+    with gauche:
+        st.image(image, caption=description_carte(reussite["nom_cube"], resultat), width="stretch")
+        st.download_button(
+            "Télécharger la carte (PNG)",
+            data=image,
+            file_name=nom_fichier_carte(reussite["nom_cube"]),
+            mime="image/png",
+            key=f"inf_cube_telechargement_{run_id}",
+        )
+    with droite:
+        afficher_legende(resultat)
 
 
 def afficher_resultat(run_id, utilisateur, reussite):
@@ -201,8 +266,9 @@ def afficher_resultat(run_id, utilisateur, reussite):
         return
 
     st.markdown("**Dernier résultat**")
+    dataset = f"dataset {nom_dataset(reussite['dataset'])}, " if reussite.get("dataset") else ""
     st.caption(
-        f"Cube {reussite['nom_cube']} (split {reussite['split']}), "
+        f"Cube {reussite['nom_cube']} ({dataset}split {reussite['split']}), "
         f"calculé le {formater_date(reussite['termine_le'])}"
     )
 
@@ -211,23 +277,20 @@ def afficher_resultat(run_id, utilisateur, reussite):
         st.caption("Le résultat de ce calcul n'est pas lisible.")
         return
 
-    # Un bandeau de chiffres clés, puis la liste complète
+    # Un bandeau de chiffres clés (patches analysés, déclarés anormaux, durée)
     lignes = lignes_resultat_cube(resultat)
     colonnes = st.columns(3)
     for colonne, (nom, valeur) in zip(colonnes, (lignes[0], lignes[1], lignes[5])):
         colonne.metric(nom, valeur, border=True)
-    st.markdown("  \n".join(f":gray[{nom}] : **{valeur}**" for nom, valeur in lignes))
+    # Sous les tuiles, seulement les chiffres qu'elles ne montrent pas
+    st.markdown("  \n".join(f":gray[{nom}] : **{valeur}**" for nom, valeur in lignes[2:5]))
 
     # Les métriques existent seulement si le cube avait un masque annoté
     metriques = lignes_metriques_cube(resultat)
     if metriques:
         st.markdown("**Métriques sur les patches** (comparés au masque annoté)")
         st.markdown("  \n".join(f":gray[{nom}] : **{valeur}**" for nom, valeur in metriques))
-        confusion = resultat["metriques"]
-        st.caption(
-            f"Vrais positifs : {confusion['vp']} | Faux positifs : {confusion['fp']} | "
-            f"Vrais négatifs : {confusion['vn']} | Faux négatifs : {confusion['fn']}"
-        )
+        afficher_matrice(resultat["metriques"])
     elif resultat["avec_masque"]:
         st.caption("Les métriques ne sont pas calculées : le masque ne contient qu'une seule sorte de patch.")
     else:
@@ -259,7 +322,7 @@ def contenu_carte(modele, etait_actif):
 
     st.markdown(f"**{TITRE}**")
     st.caption(EXPLICATION)
-    st.info(NOTE)
+    st.info(texte_note(modele["format_patches"]))
 
     boutons(modele, utilisateur, evaluation, actif)
 

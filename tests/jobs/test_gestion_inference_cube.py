@@ -118,6 +118,7 @@ def test_lire_le_calcul_en_cours(jobs, tmp_path):
 
     assert calcul["job_id"] == job_id
     assert (calcul["run_id"], calcul["split"], calcul["nom_cube"]) == ("run1", "val", "cube_9")
+    assert calcul["dataset"] is None          # ce job de test n'a pas de dataset (ancien calcul)
     assert calcul["vivant"] is True
     assert calcul["statut"]["traites"] == 64
     assert gestion_evaluation.etat_de_l_evaluation(calcul) == "en_cours"
@@ -181,15 +182,17 @@ def test_demander_analyse_transmet_a_l_api(monkeypatch):
     recu = []
     monkeypatch.setattr(api_client, "lancer_inference_cube", lambda *arguments: recu.append(arguments) or {"job_id": "j1"})
 
-    assert gestion.demander_analyse("run1", "val", "cube_1", "alice") == {"job_id": "j1"}
-    assert recu == [("alice", "run1", "val", "cube_1")]
+    assert gestion.demander_analyse("run1", "Avoine", "val", "cube_1", "alice") == {"job_id": "j1"}
+    assert recu == [("alice", "run1", "Avoine", "val", "cube_1")]
 
 
 @pytest.mark.parametrize("arguments", [
-    ("", "test", "cube_1"),
-    ("run1", "autre", "cube_1"),
-    ("run1", "test", ""),
-    ("run1", "test", None),
+    ("", "Avoine", "test", "cube_1"),
+    ("run1", "", "test", "cube_1"),
+    ("run1", None, "test", "cube_1"),
+    ("run1", "Avoine", "autre", "cube_1"),
+    ("run1", "Avoine", "test", ""),
+    ("run1", "Avoine", "test", None),
 ])
 def test_demander_analyse_refuse_une_demande_invalide(monkeypatch, arguments):
     monkeypatch.setattr(api_client, "lancer_inference_cube", lambda *a: pytest.fail("l'API ne doit pas être appelée"))
@@ -206,14 +209,40 @@ def test_demander_l_arret_et_lire_la_carte(monkeypatch):
 
 def test_lister_les_cubes(monkeypatch):
     recu = []
+    datasets = [{"dataset": "Avoine", "modele": True, "cubes": []}]
     monkeypatch.setattr(
-        api_client, "lister_cubes_du_modele",
-        lambda utilisateur, run_id, split: recu.append((utilisateur, run_id, split)) or {"cubes": ["a", "b"]},
+        api_client, "lister_cubes_autorises",
+        lambda utilisateur, run_id: recu.append((utilisateur, run_id)) or {"datasets": datasets},
     )
-    assert gestion.lister_cubes_disponibles("run1", "val", "alice") == ["a", "b"]
-    assert recu == [("alice", "run1", "val")]
-    with pytest.raises(ValueError):
-        gestion.lister_cubes_disponibles("run1", "autre", "alice")
+    assert gestion.lister_cubes_disponibles("run1", "alice") == datasets
+    assert recu == [("alice", "run1")]
+
+
+@pytest.mark.parametrize("cube, attendu", [
+    ({"nom_cube": "A", "role": "entrainement"}, "A (entraînement)"),
+    ({"nom_cube": "A", "role": "validation"}, "A (validation)"),
+    ({"nom_cube": "A", "role": "test"}, "A (test)"),
+    ({"nom_cube": "A", "role": None}, "A"),           # cube d'un autre dataset
+    ({"nom_cube": "A"}, "A"),
+])
+def test_etiquette_du_cube(cube, attendu):
+    assert gestion.etiquette_cube(cube) == attendu
+
+
+def test_nom_du_dataset_sans_la_racine(monkeypatch):
+    monkeypatch.setattr(gestion, "DATASETS_PATH", "/mnt/datasets")
+    assert gestion.nom_dataset("/mnt/datasets/alice/Avoine") == "alice/Avoine"
+    assert gestion.nom_dataset(None) == "?"
+
+
+@pytest.mark.parametrize("format_patches, attendu", [
+    ("w1_h100_sl1_sc100", "1 ligne sur 100 colonnes"),
+    ("w1_h900_sl1_sc900", "1 ligne sur 900 colonnes"),
+    ("w2_h50_sl2_sc50", "2 lignes sur 50 colonnes"),
+    ("n_importe_quoi", "n_importe_quoi"),
+])
+def test_decrire_le_format(format_patches, attendu):
+    assert gestion.decrire_format(format_patches) == attendu
 
 
 # ---------------------------------------------------------------------------
@@ -245,14 +274,29 @@ def test_lignes_des_metriques():
     assert gestion.lignes_metriques_cube(None) == []
 
 
-def test_legende_de_la_carte():
-    avec = dict(gestion.legende_carte(True))
-    assert set(avec) == {"Violet", "Vert", "Cyan", "Gris", "Sans couleur"}
-    assert "fausse alarme" in avec["Cyan"]
+def test_legende_de_la_carte_avec_masque():
+    legende = gestion.legende_carte(True, RESULTAT["metriques"])
+    marques = [marque for marque, _, _ in legende]
+    assert marques == ["les_deux", "contour", "remplissage", "hachures", "rien"]
+    textes = {nom: sens for _, nom, sens in legende}
+    assert textes["Bonne détection"].startswith("(bleu dans un contour jaune") and textes["Bonne détection"].endswith(": 1799 patches")
+    assert textes["Anomalie manquée"].startswith("(contour jaune sans bleu") and textes["Anomalie manquée"].endswith(": 976 patches")
+    assert textes["Fausse alerte"].startswith("(bleu sans contour") and textes["Fausse alerte"].endswith(": 289 patches")
 
-    sans = dict(gestion.legende_carte(False))
-    assert set(sans) == {"Cyan", "Gris", "Sans couleur"}
-    assert "masque" not in sans["Cyan"]
+
+def test_legende_de_la_carte_sans_masque():
+    legende = gestion.legende_carte(False)
+    assert [marque for marque, _, _ in legende] == ["remplissage", "hachures", "rien"]
+    assert all(not sens.endswith(" patches") for _, _, sens in legende)   # pas de nombre sans métriques
+
+
+def test_chaque_marque_de_la_legende_a_un_dessin():
+    """La légende de l'interface sait dessiner toutes les marques annoncées."""
+    from ui.inference.analyse_cube import STYLES_VIGNETTE
+
+    for avec_masque in (True, False):
+        for marque, _, _ in gestion.legende_carte(avec_masque):
+            assert marque in STYLES_VIGNETTE
 
 
 def test_description_de_la_carte():
