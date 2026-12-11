@@ -79,20 +79,6 @@ def test_lire_evaluation_renvoie_la_reponse(monkeypatch):
     assert api_client.lire_evaluation("abc", "alice")["run_id"] == "abc"
 
 
-def test_predire_patch_envoie_la_demande(monkeypatch):
-    """La demande contient le modèle, le dataset, le format et le numéro du patch."""
-    recues = fausse_api(monkeypatch, 200, {"score": 1.5})
-
-    resultat = api_client.predire_patch("alice", "abc", "/datasets/avoine", "w1_h100_sl1_sc80", 3)
-
-    assert resultat == {"score": 1.5}
-    assert recues[0]["methode"] == "POST"
-    assert recues[0]["url"].endswith("/predire_patch")
-    assert recues[0]["json"]["index"] == 3
-    assert recues[0]["json"]["run_id"] == "abc"
-    assert "seuil" not in recues[0]["json"]    # le seuil vient de MLflow
-
-
 def test_erreur_403(monkeypatch):
     """Un modèle d'un autre utilisateur donne une ErreurApi avec le message de l'API."""
     fausse_api(monkeypatch, 403, {"detail": "Ce modèle appartient à un autre utilisateur."})

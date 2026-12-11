@@ -18,8 +18,8 @@ import requests
 from api.auth import creer_token
 from modules.config import API_URL
 
-# Secondes d'attente maximum. Le premier appel de /predire_patch est long :
-# l'API charge le modèle depuis MLflow.
+# Secondes d'attente maximum. Les appels qui lisent les datasets ou MLflow (liste des
+# cubes, figures, carte) peuvent être longs.
 DELAI_COURT = 5
 DELAI_LONG = 120
 
@@ -84,23 +84,6 @@ def api_disponible() -> bool:
 def lire_evaluation(run_id: str, utilisateur: str) -> dict:
     """Lit le seuil et les métriques du test d'un modèle (route /evaluation)."""
     return appeler_api("GET", f"/evaluation/{run_id}", utilisateur)
-
-
-def predire_patch(utilisateur, run_id, dataset, format_patches, index, split="test", fraction=100) -> dict:
-    """
-    Demande le score d'un patch à l'API (route /predire_patch).
-
-    Le seuil n'est pas envoyé : l'API prend celui enregistré avec le modèle.
-    """
-    demande = {
-        "run_id": run_id,
-        "dataset": dataset,
-        "split": split,
-        "format_patches": format_patches,
-        "fraction": fraction,
-        "index": index,
-    }
-    return appeler_api("POST", "/predire_patch", utilisateur, donnees=demande, delai=DELAI_LONG)
 
 
 def lancer_evaluation(utilisateur, run_id, etape, fraction_test=100) -> dict:

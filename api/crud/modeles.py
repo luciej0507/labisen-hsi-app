@@ -7,7 +7,7 @@ ces fonctions : elles ne parlent jamais à MLflow directement.
 
 from pathlib import Path
 
-from api import calculs, inference
+from api import calculs
 from modules.apprentissage.etape_dataset import lister_datasets_complets
 from modules.apprentissage.evaluation import mlflow_run
 from modules.apprentissage.evaluation.scores import verifier_dataset as dataset_autorise
@@ -35,49 +35,9 @@ def verifier_proprietaire(run_id: str, utilisateur: str):
         raise PermissionError("Ce modèle appartient à un autre utilisateur.")
 
 
-def verifier_dataset(run_id: str, dataset: str):
-    """
-    Vérifie que le modèle a été entraîné sur ce dataset.
-
-    Le nom du dataset est le tag "dataset" du run MLflow, écrit pendant
-    l'entraînement. Sans cette règle, un utilisateur pourrait lire les patches
-    de n'importe quel dataset du serveur avec son propre modèle.
-    Lève PermissionError si le dataset n'est pas celui du modèle (ou si le
-    run n'a pas ce tag, comme les anciens runs).
-    """
-    run = mlflow_run.lire_run(run_id)
-    nom_attendu = run.data.tags.get("dataset")
-    if not nom_attendu or Path(dataset).name != nom_attendu:
-        raise PermissionError("Ce modèle n'a pas été entraîné sur ce dataset.")
-
-
 def lire_evaluation(run_id: str) -> dict:
     """Renvoie le seuil et les métriques du test enregistrés dans MLflow."""
     return mlflow_run.lire_evaluation_stockee(run_id)
-
-
-def predire_patch(demande) -> dict:
-    """Calcule le score et la décision d'un patch (demande : un DemandePatch)."""
-    seuil = demande.seuil
-    if seuil is None:
-        # Pas de seuil donné : on prend celui enregistré avec le modèle
-        stocke = mlflow_run.lire_seuil_stocke(demande.run_id)
-        if stocke is None:
-            raise ValueError(
-                "Aucun seuil pour ce modèle : donnez un seuil, ou calculez-le "
-                "d'abord depuis la page Inférence."
-            )
-        seuil = stocke["seuil"]
-
-    return inference.predire_patch(
-        run_id=demande.run_id,
-        dataset=demande.dataset,
-        split=demande.split,
-        format_patches=demande.format_patches,
-        fraction=demande.fraction,
-        index=demande.index,
-        seuil=seuil,
-    )
 
 
 def chemins_datasets_autorises(utilisateur: str) -> dict:

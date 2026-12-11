@@ -54,8 +54,7 @@ def charger_modele_mlflow(run_id: str):
     Le modèle est celui que le script d'entraînement a enregistré dans
     l'artefact "model" du run, à chaque amélioration de la loss.
 
-    Cette fonction recharge le modèle à chaque appel. L'API garde les modèles
-    déjà chargés en mémoire (voir api/inference.py).
+    Cette fonction recharge le modèle à chaque appel.
     Lève FileNotFoundError si le modèle ne peut pas être chargé.
     """
     import mlflow

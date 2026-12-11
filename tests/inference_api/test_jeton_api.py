@@ -91,56 +91,6 @@ def test_run_inexistant(monkeypatch):
     assert reponse.status_code == 404
 
 
-# ---------------------------------------------------------------------------
-# Le dataset demandé doit être celui du modèle
-# ---------------------------------------------------------------------------
-
-DEMANDE = {
-    "run_id": "abc",
-    "dataset": "/datasets/avoine",
-    "format_patches": "w1_h100_sl1_sc80",
-    "seuil": -0.3,
-}
-
-
-def run_avec_tags(**tags):
-    """Fabrique un faux run MLflow avec ces tags."""
-    return SimpleNamespace(data=SimpleNamespace(tags=tags))
-
-
-def test_dataset_d_un_autre_modele(monkeypatch):
-    """Le modèle d'alice a été entraîné sur "avoine" : demander "orge" est refusé (403)."""
-    monkeypatch.setattr(mlflow_run, "lire_run", lambda run_id: run_avec_tags(utilisateur="alice", dataset="avoine"))
-    demande = {**DEMANDE, "dataset": "/datasets/orge"}
-
-    reponse = client.post("/predire_patch", json=demande, headers=avec_jeton(creer_token("alice")))
-
-    assert reponse.status_code == 403
-    assert "dataset" in reponse.json()["detail"]
-
-
-def test_run_sans_tag_dataset(monkeypatch):
-    """Un ancien run sans tag "dataset" est refusé (403) : on ne peut pas vérifier."""
-    monkeypatch.setattr(mlflow_run, "lire_run", lambda run_id: run_avec_tags(utilisateur="alice"))
-
-    reponse = client.post("/predire_patch", json=DEMANDE, headers=avec_jeton(creer_token("alice")))
-
-    assert reponse.status_code == 403
-
-
-def test_bon_dataset(monkeypatch):
-    """Le dataset du modèle est accepté, même avec un "/" final dans le chemin."""
-    from api import inference
-
-    monkeypatch.setattr(mlflow_run, "lire_run", lambda run_id: run_avec_tags(utilisateur="alice", dataset="avoine"))
-    monkeypatch.setattr(inference, "predire_patch", lambda **kwargs: {"score": 1.0})
-    demande = {**DEMANDE, "dataset": "/datasets/avoine/"}
-
-    reponse = client.post("/predire_patch", json=demande, headers=avec_jeton(creer_token("alice")))
-
-    assert reponse.status_code == 200
-
-
 def test_health_sans_jeton():
     """/health reste ouvert à tous."""
     assert client.get("/health").status_code == 200
