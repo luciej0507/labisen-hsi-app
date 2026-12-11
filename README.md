@@ -5,7 +5,7 @@ Elle fonctionne avec Docker : une seule commande démarre tout.
 
 ## Comment ça marche
 
-L'application est composée de quatre parties, appelées "containers" :
+L'application est composée de cinq parties, appelées "containers" :
 
 | Container | À quoi il sert |
 |---|---|
@@ -13,8 +13,25 @@ L'application est composée de quatre parties, appelées "containers" :
 | `spectralab_worker` | Fait les calculs lourds (patching, entraînement) avec les GPU |
 | `spectralab_mlflow` | Garde l'historique des entraînements (http://localhost:5000) |
 | `spectralab_mongo` | La base de données (comptes, liste des calculs à faire) |
+| `spectralab_api` | L'API d'inférence : calcule le score d'anomalie d'un patch avec un modèle MLflow (http://localhost:8000/docs) |
 
 Le site ne fait aucun calcul : il dépose une demande dans la base. Le worker la lit et lance le calcul.
+L'API, elle, répond tout de suite : elle garde le modèle en mémoire et renvoie le score d'un patch.
+
+## L'API d'inférence
+
+Pour tester l'API depuis le serveur, ouvrir http://localhost:8000/docs, choisir `POST /predire_patch`,
+cliquer sur "Try it out" et remplir la demande :
+
+- `run_id` : l'identifiant du run MLflow (visible dans l'interface MLflow)
+- `dataset` : le chemin du dataset, dans le dossier `DATASETS_PATH`
+- `format_patches` : par exemple `w1_h100_sl1_sc80`
+- `split` et `fraction` : par exemple `test` et `100`
+- `index` : le numéro de la ligne du patch dans le CSV
+- `seuil` : le seuil de décision (le patch est "ANORMAL" si son score est supérieur ou égal)
+
+La première demande est plus longue : l'API charge le modèle et le CSV. Les suivantes sont rapides.
+Le GPU utilisé se règle avec `API_GPU` dans le `.env`.
 
 ## Prérequis
 
