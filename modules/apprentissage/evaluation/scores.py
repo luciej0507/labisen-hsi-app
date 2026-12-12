@@ -4,8 +4,8 @@ modules/apprentissage/evaluation/scores.py
 Calcul des scores d'anomalie : on charge un modèle depuis MLflow, on prépare
 un CSV de patches, puis on calcule le score de chaque patch.
 
-Ces fonctions sont utilisées par l'API (un patch à la fois) et par le worker
-(tous les patches d'un CSV).
+Ces fonctions sont utilisées par les scripts lancés par l'API : le seuil et le
+test (tous les patches d'un CSV) et l'analyse d'un cube.
 
 Les imports lourds (torch, mlflow, numpy) sont faits à l'intérieur des
 fonctions : ainsi ce fichier peut être importé (et testé) sans torch.
@@ -77,7 +77,7 @@ def charger_modele_mlflow(run_id: str):
     # Un modèle entraîné sur GPU garde en mémoire "je suis sur le GPU" dans ses
     # métriques (torchmetrics). map_location ne change pas cette information :
     # sur un ordinateur sans GPU, modele.to("cpu") échouerait ("no NVIDIA driver").
-    # On la remet donc sur le processeur. (Sans effet sur le worker, qui a un GPU.)
+    # On la remet donc sur le processeur. (Sans effet sur un ordinateur qui a un GPU.)
     if device == "cpu":
         for partie in modele.modules():
             if hasattr(partie, "_device"):

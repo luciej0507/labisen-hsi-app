@@ -1,7 +1,7 @@
 """
 modules/apprentissage/gestion_evaluation.py
 
-Lancement, suivi et arrêt de l'évaluation d'un modèle entraîné, sans interface
+Demande, suivi et arrêt de l'évaluation d'un modèle entraîné, sans interface
 Streamlit. L'évaluation se fait en deux étapes, lancées séparément :
 
   "seuil" : calcul du seuil optimisé sur le CSV val ;
@@ -12,18 +12,15 @@ L'application ne calcule rien : elle demande le calcul à l'API d'inférence
 processeur et note l'état du job dans la collection MongoDB "jobs". Ce module
 lit cet état (lire_evaluation).
 
-(lancer_evaluation, qui déposait le job pour le worker et un GPU, n'est plus
-utilisée par l'interface : elle sera retirée avec l'évaluation du worker.)
-
 Deux sources d'information, réunies par lire_evaluation :
   - MongoDB : l'état du job (en attente, en cours, terminé, erreur...) ;
-  - les fichiers du job, écrits par le worker et par le script :
+  - les fichiers du job, écrits par l'API et par le script :
 
     entrainements/evaluations/<date>_<étape>/config.json : demande envoyée au script
     entrainements/evaluations/<date>_<étape>/status.json : état écrit par le script
     entrainements/evaluations/<date>_<étape>/eval.log    : sortie du script
 
-Ces fichiers doivent être sur un dossier que l'application et le worker voient
+Ces fichiers doivent être sur un dossier que l'application et l'API voient
 tous les deux (le dossier "entrainements", déjà partagé).
 
 Ce module n'importe jamais Streamlit.
@@ -39,23 +36,18 @@ from modules.config import DOSSIER_ENTRAINEMENTS, RACINE_PROJET
 from modules.jobs import (
     ANNULE,
     EN_ATTENTE,
-    EN_COURS,
     ERREUR,
     ETATS_NON_FINIS,
     INTERROMPU,
     TERMINE,
     TYPE_ENTRAINEMENT,
     TYPE_EVALUATION,
-    creer_job,
-    demander_arret,
     dernier_job,
-    existe_job_actif,
     get_jobs_collection,
-    lire_job,
     lister_jobs,
 )
 
-# Script lancé par le worker
+# Script lancé par l'API (voir api/calculs.py)
 SCRIPT_EVALUATION = (
     RACINE_PROJET / "modules" / "apprentissage" / "evaluation" / "evaluer_mlflow.py"
 )
@@ -86,7 +78,7 @@ OCTETS_JOURNAL = 50000
 
 
 # ---------------------------------------------------------------------------
-# Lancement
+# Demande de calcul
 # ---------------------------------------------------------------------------
 
 def cle_job(run_id: str, etape: str) -> str:
@@ -97,43 +89,6 @@ def cle_job(run_id: str, etape: str) -> str:
     fois la même étape en même temps sur le même modèle.
     """
     return f"{run_id}/{etape}"
-
-
-def lancer_evaluation(run_id, etape, gpu, fraction_test=FRACTION_TEST_PAR_DEFAUT, utilisateur=None):
-    """
-    Dépose une demande d'évaluation dans la file d'attente et renvoie
-    l'identifiant du job.
-
-    run_id        : identifiant du run MLflow qui contient le modèle
-    etape         : "seuil" ou "test"
-    gpu           : indice du GPU choisi
-    fraction_test : fraction du CSV test en pourcentage (utilisée par l'étape
-                    "test" seulement)
-    utilisateur   : nom de l'utilisateur qui lance l'évaluation (facultatif)
-
-    C'est le worker qui lance le script, dès qu'il est disponible.
-
-    Lève ValueError si une valeur n'est pas valide, et RuntimeError si cette
-    étape est déjà en attente ou en cours pour ce modèle.
-    """
-    if not run_id:
-        raise ValueError("Aucun modèle n'a été choisi.")
-    if etape not in ETAPES:
-        raise ValueError(f"Étape inconnue : {etape} (attendu : seuil ou test)")
-    if gpu is None:
-        raise ValueError("Aucun GPU n'a été choisi.")
-    if fraction_test not in FRACTIONS:
-        raise ValueError(f"Fraction du test non proposée : {fraction_test}")
-
-    jobs = get_jobs_collection()
-    cle = cle_job(run_id, etape)
-    if existe_job_actif(jobs, TYPE_EVALUATION, cle):
-        raise RuntimeError("Ce calcul est déjà en attente ou en cours pour ce modèle.")
-
-    parametres = {"run_id": run_id, "etape": etape, "fraction_test": fraction_test}
-    return creer_job(
-        jobs, TYPE_EVALUATION, parametres, utilisateur=utilisateur, gpu=gpu, cle=cle
-    )
 
 
 def demander_calcul(run_id, etape, utilisateur, fraction_test=FRACTION_TEST_PAR_DEFAUT):
@@ -211,10 +166,10 @@ def lire_evaluation(run_id: str, etape: str):
         job_id        : identifiant du job dans MongoDB
         run_id, etape : le modèle et l'étape demandés
         fraction_test : fraction du CSV test demandée
-        dossier       : dossier de l'évaluation, ou None tant que le worker n'a
-                        pas démarré le job
+        dossier       : dossier de l'évaluation, ou None tant que l'API n'a
+                        pas lancé le script
         vivant        : True si l'évaluation attend ou tourne
-        en_attente    : True tant que le worker n'a pas démarré le job
+        en_attente    : True pour un job resté dans la file d'attente (ancien worker)
         arret_demande : True si l'utilisateur a demandé l'arrêt
         etat_job      : état du job dans MongoDB
         statut        : contenu de status.json, complété avec l'état du job.
@@ -298,33 +253,6 @@ def lire_journal(dossier, nb_lignes: int = 20, brut: bool = False, nom_journal: 
     return "\n".join(lignes[-nb_lignes:])
 
 
-def nombre_jobs_devant(job_id) -> int:
-    """
-    Renvoie le nombre de jobs (de tout type) qui passent avant ce job : celui
-    qui tourne actuellement, plus ceux en attente depuis plus longtemps.
-
-    Le worker traite un job à la fois, dans l'ordre de dépôt. Ce nombre sert
-    à expliquer à l'utilisateur pourquoi son calcul n'a pas encore démarré
-    (par exemple parce qu'un entraînement de plusieurs heures est en cours).
-    Renvoie 0 si le job n'existe pas.
-    """
-    jobs = get_jobs_collection()
-    job = lire_job(jobs, job_id)
-    if job is None:
-        return 0
-
-    en_cours = jobs.count_documents({"etat": EN_COURS})
-    # Même ordre que le worker : date de dépôt, puis identifiant si les dates sont égales
-    plus_anciens = jobs.count_documents({
-        "etat": EN_ATTENTE,
-        "$or": [
-            {"cree_le": {"$lt": job["cree_le"]}},
-            {"cree_le": job["cree_le"], "_id": {"$lt": job["_id"]}},
-        ],
-    })
-    return en_cours + plus_anciens
-
-
 def lignes_resultat(etape: str, resultat: dict) -> list:
     """
     Renvoie les chiffres d'un résultat sous forme de liste (nom, valeur), prête
@@ -354,24 +282,6 @@ def lignes_resultat(etape: str, resultat: dict) -> list:
         ]
     lignes.append(("Patches évalués", str(resultat["nb_patches"])))
     return lignes
-
-
-# ---------------------------------------------------------------------------
-# Arrêt
-# ---------------------------------------------------------------------------
-
-def arreter_evaluation(run_id: str, etape: str):
-    """
-    Demande l'arrêt de l'évaluation en attente ou en cours.
-
-    Une évaluation en attente est annulée tout de suite. Pour une évaluation
-    en cours, c'est le worker qui arrête le script dans les secondes qui
-    suivent (arrêt poli, puis forcé) et libère le GPU.
-    """
-    jobs = get_jobs_collection()
-    job = dernier_job(jobs, TYPE_EVALUATION, cle_job(run_id, etape))
-    if job is not None:
-        demander_arret(jobs, job["_id"])
 
 
 # ---------------------------------------------------------------------------

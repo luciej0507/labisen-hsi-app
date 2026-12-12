@@ -1,11 +1,12 @@
 """
 tests/jobs/test_gestion_evaluation.py : tests de
-modules/apprentissage/gestion_evaluation.py (évaluation d'un modèle : lancement,
-suivi, arrêt et liste des modèles).
+modules/apprentissage/gestion_evaluation.py (évaluation d'un modèle : demande à
+l'API, suivi et liste des modèles).
 
 Aucune connexion réelle à MongoDB : on remplace la collection par la fausse
 collection "jobs" (mongomock). Aucun script n'est lancé : ici, on joue le rôle
-du worker en changeant l'état des jobs et en écrivant status.json à la main.
+de l'API en créant les jobs, en changeant leur état et en écrivant status.json
+à la main.
 """
 
 from datetime import datetime
@@ -22,6 +23,15 @@ from modules.apprentissage.gestion_entrainement import ecrire_json
 def decor(monkeypatch, jobs):
     """Le module utilise la fausse collection au lieu de MongoDB."""
     monkeypatch.setattr(gestion, "get_jobs_collection", lambda: jobs)
+
+
+def deposer(run_id, etape):
+    """Crée un job d'évaluation "en attente", comme un job laissé par l'ancien worker."""
+    parametres = {"run_id": run_id, "etape": etape, "fraction_test": 100}
+    return file_jobs.creer_job(
+        gestion.get_jobs_collection(), file_jobs.TYPE_EVALUATION, parametres,
+        cle=gestion.cle_job(run_id, etape),
+    )
 
 
 def demarrer(jobs):
@@ -46,75 +56,6 @@ def test_les_etapes_sont_les_memes_que_dans_le_script():
     assert gestion.FRACTION_TEST_PAR_DEFAUT == evaluer_mlflow.FRACTION_TEST_PAR_DEFAUT
 
 
-def test_lancer_evaluation_depose_un_job_en_attente(jobs):
-    """Lancer une évaluation crée un job "en attente" et ne lance aucun calcul."""
-    job_id = gestion.lancer_evaluation("run1", "test", gpu=2, fraction_test=40, utilisateur="alice")
-
-    job = file_jobs.lire_job(jobs, job_id)
-    assert job["type"] == file_jobs.TYPE_EVALUATION
-    assert job["etat"] == file_jobs.EN_ATTENTE
-    assert job["parametres"] == {"run_id": "run1", "etape": "test", "fraction_test": 40}
-    assert job["cle"] == "run1/test"
-    assert job["gpu"] == 2
-    assert job["utilisateur"] == "alice"
-
-
-def test_lancer_evaluation_fraction_par_defaut(jobs):
-    """Sans fraction donnée, le test utilise 100 % du CSV."""
-    job_id = gestion.lancer_evaluation("run1", "test", gpu=0)
-    assert file_jobs.lire_job(jobs, job_id)["parametres"]["fraction_test"] == 100
-
-
-@pytest.mark.parametrize("options, message", [
-    ({"run_id": ""}, "modèle"),
-    ({"etape": "autre"}, "Étape inconnue"),
-    ({"gpu": None}, "GPU"),
-    ({"fraction_test": 33}, "Fraction"),
-])
-def test_lancer_evaluation_refuse_une_demande_invalide(jobs, options, message):
-    """Une demande incomplète est refusée tout de suite, sans créer de job."""
-    demande = {"run_id": "run1", "etape": "seuil", "gpu": 0, "fraction_test": 100, **options}
-
-    with pytest.raises(ValueError, match=message):
-        gestion.lancer_evaluation(
-            demande["run_id"], demande["etape"], demande["gpu"], demande["fraction_test"]
-        )
-
-    assert jobs.count_documents({}) == 0
-
-
-def test_lancer_deux_fois_la_meme_etape_est_refuse(jobs):
-    """Une étape déjà en attente ou en cours pour ce modèle ne peut pas être relancée."""
-    gestion.lancer_evaluation("run1", "seuil", gpu=0)
-
-    with pytest.raises(RuntimeError, match="déjà"):
-        gestion.lancer_evaluation("run1", "seuil", gpu=0)
-
-    demarrer(jobs)
-    with pytest.raises(RuntimeError, match="déjà"):
-        gestion.lancer_evaluation("run1", "seuil", gpu=0)
-
-
-def test_une_autre_etape_ou_un_autre_modele_est_accepte(jobs):
-    """Le blocage ne vaut que pour la même étape du même modèle."""
-    gestion.lancer_evaluation("run1", "seuil", gpu=0)
-
-    gestion.lancer_evaluation("run1", "test", gpu=0)
-    gestion.lancer_evaluation("run2", "seuil", gpu=0)
-
-    assert jobs.count_documents({}) == 3
-
-
-def test_relancer_apres_la_fin_est_accepte(jobs):
-    """Une fois le calcul terminé, on peut le refaire (nouveau seuil, par exemple)."""
-    job_id = gestion.lancer_evaluation("run1", "seuil", gpu=0)
-    file_jobs.terminer_job(jobs, job_id, file_jobs.TERMINE)
-
-    gestion.lancer_evaluation("run1", "seuil", gpu=0)
-
-    assert jobs.count_documents({}) == 2
-
-
 # ---------------------------------------------------------------------------
 # Suivi
 # ---------------------------------------------------------------------------
@@ -127,7 +68,7 @@ def test_lire_evaluation_sans_job_renvoie_none():
 
 def test_une_evaluation_en_attente(jobs):
     """Tant que le worker n'a pas démarré le job, l'état est "en_attente"."""
-    gestion.lancer_evaluation("run1", "seuil", gpu=0)
+    deposer("run1", "seuil")
 
     evaluation = gestion.lire_evaluation("run1", "seuil")
 
@@ -139,7 +80,7 @@ def test_une_evaluation_en_attente(jobs):
 
 def test_une_evaluation_qui_demarre_puis_tourne(jobs, tmp_path):
     """L'état suit status.json : "starting" donne "demarrage", "running" donne "en_cours"."""
-    gestion.lancer_evaluation("run1", "seuil", gpu=0)
+    deposer("run1", "seuil")
     demarrer(jobs)
     dossier = tmp_path / "20261202_100000_seuil"
     file_jobs.mettre_a_jour(jobs, jobs.find_one({})["_id"], dossier=str(dossier))
@@ -155,7 +96,7 @@ def test_une_evaluation_qui_demarre_puis_tourne(jobs, tmp_path):
 
 def test_une_evaluation_terminee_donne_son_resultat(jobs, tmp_path):
     """Une fois terminée, le résultat du script est dans le statut."""
-    job_id = gestion.lancer_evaluation("run1", "seuil", gpu=0)
+    job_id = deposer("run1", "seuil")
     demarrer(jobs)
     dossier = tmp_path / "eval"
     ecrire_statut(dossier, state="done", resultat={"seuil": -0.42, "f1": 0.8})
@@ -170,7 +111,7 @@ def test_une_evaluation_terminee_donne_son_resultat(jobs, tmp_path):
 
 def test_une_evaluation_en_erreur_garde_le_message_du_script(jobs, tmp_path):
     """Le message écrit par le script (par exemple "seuil pas calculé") est conservé."""
-    job_id = gestion.lancer_evaluation("run1", "test", gpu=0)
+    job_id = deposer("run1", "test")
     demarrer(jobs)
     dossier = tmp_path / "eval"
     ecrire_statut(dossier, state="error", message="Le seuil de ce modèle n'est pas encore calculé")
@@ -185,7 +126,7 @@ def test_une_evaluation_en_erreur_garde_le_message_du_script(jobs, tmp_path):
 
 def test_un_plantage_sans_status_donne_le_message_du_job(jobs):
     """Si le script a disparu sans rien écrire, le message du worker est utilisé."""
-    job_id = gestion.lancer_evaluation("run1", "seuil", gpu=0)
+    job_id = deposer("run1", "seuil")
     demarrer(jobs)
     file_jobs.terminer_job(jobs, job_id, file_jobs.ERREUR, "Le script s'est arrêté (code 137)")
 
@@ -196,10 +137,9 @@ def test_un_plantage_sans_status_donne_le_message_du_job(jobs):
 
 
 def test_une_evaluation_annulee_est_arretee(jobs):
-    """Une évaluation annulée avant de démarrer a l'état "arrete"."""
-    gestion.lancer_evaluation("run1", "seuil", gpu=0)
-
-    gestion.arreter_evaluation("run1", "seuil")
+    """Une évaluation annulée a l'état "arrete"."""
+    job_id = deposer("run1", "seuil")
+    file_jobs.terminer_job(jobs, job_id, file_jobs.ANNULE)
 
     evaluation = gestion.lire_evaluation("run1", "seuil")
     assert evaluation["etat_job"] == file_jobs.ANNULE
@@ -207,26 +147,20 @@ def test_une_evaluation_annulee_est_arretee(jobs):
 
 
 def test_un_arret_demande_pendant_le_calcul(jobs):
-    """Pendant le calcul, l'arrêt demandé est noté ; le worker arrêtera le script."""
-    gestion.lancer_evaluation("run1", "seuil", gpu=0)
+    """Pendant le calcul, l'arrêt demandé est noté ; l'API arrêtera le script."""
+    job_id = deposer("run1", "seuil")
     demarrer(jobs)
-
-    gestion.arreter_evaluation("run1", "seuil")
+    file_jobs.demander_arret(jobs, job_id)
 
     evaluation = gestion.lire_evaluation("run1", "seuil")
     assert evaluation["arret_demande"] is True
     assert evaluation["vivant"] is True
 
 
-def test_arreter_sans_job_ne_fait_rien():
-    """Arrêter une étape jamais lancée ne provoque pas d'erreur."""
-    gestion.arreter_evaluation("run1", "seuil")
-
-
 def test_la_derniere_reussite_survit_a_un_nouvel_echec(jobs, tmp_path):
     """Si un nouveau calcul échoue, le dernier bon résultat reste disponible."""
     # Un premier calcul réussi
-    premier = gestion.lancer_evaluation("run1", "seuil", gpu=0)
+    premier = deposer("run1", "seuil")
     demarrer(jobs)
     dossier = tmp_path / "bon"
     ecrire_statut(dossier, state="done", resultat={"seuil": -0.42})
@@ -234,7 +168,7 @@ def test_la_derniere_reussite_survit_a_un_nouvel_echec(jobs, tmp_path):
     file_jobs.terminer_job(jobs, premier, file_jobs.TERMINE)
 
     # Un second calcul qui échoue
-    second = gestion.lancer_evaluation("run1", "seuil", gpu=0)
+    second = deposer("run1", "seuil")
     demarrer(jobs)
     file_jobs.terminer_job(jobs, second, file_jobs.ERREUR, "plus de mémoire GPU")
 
@@ -399,29 +333,8 @@ def test_libelle_modele(jobs, tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Position dans la file et affichage des résultats
+# Affichage des résultats
 # ---------------------------------------------------------------------------
-
-def test_nombre_jobs_devant_compte_le_job_en_cours_et_les_plus_anciens(jobs):
-    """Un entraînement en cours et un job plus ancien en attente passent avant le nôtre."""
-    entrainement = file_jobs.creer_job(jobs, file_jobs.TYPE_ENTRAINEMENT, {}, gpu=0)
-    demarrer(jobs)
-    file_jobs.creer_job(jobs, file_jobs.TYPE_PATCHING, {})
-    mon_job = gestion.lancer_evaluation("run1", "seuil", gpu=0)
-    # Un job déposé après le nôtre ne passe pas avant
-    file_jobs.creer_job(jobs, file_jobs.TYPE_PATCHING, {})
-
-    assert gestion.nombre_jobs_devant(mon_job) == 2
-    assert entrainement is not None
-
-
-def test_nombre_jobs_devant_file_vide(jobs):
-    """Seul dans la file : personne devant. Un job inconnu donne aussi 0."""
-    mon_job = gestion.lancer_evaluation("run1", "seuil", gpu=0)
-
-    assert gestion.nombre_jobs_devant(mon_job) == 0
-    assert gestion.nombre_jobs_devant("pas un identifiant") == 0
-
 
 def test_lister_modeles_donne_l_experience_mlflow(jobs, tmp_path):
     """L'identifiant de l'expérience sert à construire le lien vers le run."""

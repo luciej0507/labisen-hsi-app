@@ -1,8 +1,9 @@
 """
 modules/jobs.py
 
-File d'attente des traitements lourds (patching, entraînement et évaluation
-d'un modèle), stockée dans la collection MongoDB "jobs".
+File d'attente des traitements lourds (patching et entraînement), stockée dans
+la collection MongoDB "jobs". Elle sert aussi à suivre les calculs lancés par
+l'API (seuil, test, analyse d'un cube), qui ne passent pas par la file.
 
 Principe : l'application Streamlit ne lance plus aucun calcul. Elle dépose
 une demande (un "job") dans cette collection. Un programme séparé, le
@@ -52,8 +53,7 @@ ANNULE = "annule"
 INTERROMPU = "interrompu"
 
 # Qui exécute un job d'évaluation ou d'inférence sur un cube : l'API (calcul sur
-# le processeur). Les jobs
-# sans cette marque sont exécutés par le worker.
+# le processeur). Les jobs sans cette marque sont exécutés par le worker.
 EXECUTEUR_API = "api"
 
 # Un job qui n'est pas fini : il attend ou il tourne

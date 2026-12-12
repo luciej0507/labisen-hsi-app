@@ -33,6 +33,7 @@ flowchart LR
 | Streamlit | Interface. Connecte l'utilisateur (MongoDB, bcrypt), fabrique les jetons, appelle l'API. Seul client de l'API. |
 | API FastAPI | Vérifie le jeton et les droits, valide les demandes, lance et arrête les calculs. Un seul processus uvicorn. |
 | Processus de calcul | Script lancé par l'API, sans GPU (`CUDA_VISIBLE_DEVICES` vide). Écrit sa progression dans `status.json`. |
+| Worker | Hors de l'API : patching et entraînement (GPU). Il ne fait plus aucun calcul d'évaluation ni d'inférence. |
 | MongoDB | Comptes (dont `datasets_access`) et collection `jobs` (état de chaque calcul). |
 | MLflow | Modèles, paramètres, tags (`utilisateur`, `dataset`), seuil, métriques et figures. |
 | Dossier `entrainements/` | Suivi et résultats des calculs (écriture par l'API). Les datasets sont montés en lecture seule. |
@@ -45,8 +46,8 @@ Organisation du code :
 |---|---|
 | `api/main.py` | Création de l'application, description, enregistrement des routes. Au démarrage : marque les calculs restés "en cours" comme interrompus. |
 | `api/auth.py` | Fabrication (`creer_token`) et vérification (`utilisateur_courant`) du jeton. |
-| `api/routers/` | `sante.py`, `evaluation.py`, `inference_cube.py`, `patches.py` : les routes et la traduction des erreurs en codes HTTP. |
-| `api/schemas/` | Les formats des demandes (`DemandeEvaluation`, `DemandeCube`, `DemandePatch`). |
+| `api/routers/` | `sante.py`, `evaluation.py`, `inference_cube.py` : les routes et la traduction des erreurs en codes HTTP. |
+| `api/schemas/` | Les formats des demandes (`DemandeEvaluation`, `DemandeCube`). |
 | `api/crud/modeles.py` | Les règles d'accès (propriétaire, dataset, cube) et les appels à MLflow. |
 | `api/calculs.py` | Lancement, surveillance et arrêt des processus de calcul, verrou "un seul calcul à la fois". |
 | `modules/api_client.py` | Côté Streamlit : un jeton neuf à chaque appel, messages d'erreur prêts à afficher. |
@@ -72,11 +73,11 @@ Une route de ce type sert à échanger un nom et un mot de passe contre un jeton
 - **Moins de surface d'attaque.** Sans route de connexion, l'API ne reçoit jamais de mot de passe et n'a rien à protéger contre les essais répétés.
 - **Rien à stocker ni à renouveler.** Un jeton neuf à chaque appel n'expire jamais en cours d'usage, et la session Streamlit n'a pas à garder de jeton.
 
-Contrepartie : l'API fait entièrement confiance à Streamlit. Quiconque connaît `JWT_SECRET` peut fabriquer un jeton au nom de n'importe quel utilisateur. La clé doit donc rester secrète, être longue et n'exister que dans le `.env` du serveur.
+Contrepartie assumée : l'API fait entièrement confiance à Streamlit. Quiconque connaît `JWT_SECRET` peut fabriquer un jeton au nom de n'importe quel utilisateur. La clé doit donc rester secrète, être longue et n'exister que dans le `.env` du serveur.
 
 Cette décision est à revoir si l'API doit être appelée par autre chose que Streamlit (scripts, application mobile, autre service) ou être exposée au réseau. Il faudrait alors une vraie route de connexion (`POST /auth/token`, flux OAuth2 mot de passe de FastAPI), la limitation des essais et idéalement un rôle dans le jeton.
 
-## 4. Autorisation
+## 4. Autorisation : qui a le droit à quoi
 
 L'API ne connaît pas les rôles de l'application (administrateur ou utilisateur) : le jeton ne contient que le nom. Les rôles servent à Streamlit pour protéger ses pages. L'API applique des règles liées au **propriétaire du modèle** et aux **datasets autorisés**.
 
@@ -85,14 +86,13 @@ L'API ne connaît pas les rôles de l'application (administrateur ou utilisateur
 | Règle | Où elle est appliquée | Détail |
 |---|---|---|
 | R1. Jeton valide | Toutes les routes sauf `/health` | Sinon 401. |
-| R2. Propriétaire du modèle | Toutes les routes d'évaluation, de cube et de patch | Le tag MLflow `utilisateur` du run doit être égal au nom du jeton. Sinon 403 (aussi pour un run sans ce tag). Un run inexistant donne 404. L'administrateur n'a pas de droit supplémentaire. |
+| R2. Propriétaire du modèle | Toutes les routes d'évaluation et de cube | Le tag MLflow `utilisateur` du run doit être égal au nom du jeton. Sinon 403 (aussi pour un run sans ce tag). Un run inexistant donne 404. L'administrateur n'a pas de droit supplémentaire. |
 | R3. Dataset autorisé et complet | Routes du cube (liste et lancement) | Le dataset demandé doit être dans les datasets de l'utilisateur : ceux de sa liste `datasets_access` (MongoDB) dont l'état est Complet. L'utilisateur envoie un nom, jamais un chemin ; le chemin est retrouvé dans cette liste. Sinon 403. |
 | R4. Cube existant | Lancement d'une analyse de cube | Le nom du cube doit figurer dans la liste des cubes du dataset et du split demandés. Sinon 404. |
-| R5. Dataset du modèle | `/predire_patch` | Le nom du dataset doit être celui du tag MLflow `dataset` du run. Sinon 403. |
-| R6. Dataset des calculs | Seuil et test | L'utilisateur ne donne pas de dataset : le script le lit dans les paramètres du run, dont l'utilisateur est propriétaire. |
-| R7. Un seul calcul à la fois | Lancement du seuil, du test, d'un cube | Verrou global à toute l'API : sinon 409. |
-| R8. Seuil calculé | Lancement d'un cube | Un modèle sans seuil enregistré est refusé (422). |
-| R9. Validation des valeurs | Schémas Pydantic | Étape, split, fraction, noms de cube et de dataset (pas de `..`, pas de `/` dans un nom de cube). Sinon 422. |
+| R5. Dataset des calculs | Seuil et test | L'utilisateur ne donne pas de dataset : le script le lit dans les paramètres du run, dont l'utilisateur est propriétaire. |
+| R6. Un seul calcul à la fois | Lancement du seuil, du test, d'un cube | Verrou global à toute l'API : sinon 409. |
+| R7. Seuil calculé | Lancement d'un cube | Un modèle sans seuil enregistré est refusé (422). |
+| R8. Validation des valeurs | Schémas Pydantic | Étape, split, fraction, noms de cube et de dataset (pas de `..`, pas de `/` dans un nom de cube). Sinon 422. |
 
 ### Matrice des droits
 
@@ -107,11 +107,10 @@ L'API ne connaît pas les rôles de l'application (administrateur ou utilisateur
 | POST /inference/cube/{run_id} | non | non | oui | oui |
 | POST /inference/cube/{run_id}/arreter | non | non | oui | non |
 | GET /inference/cube/{run_id}/carte | non | non | oui | non |
-| POST /predire_patch | non | non | oui | dataset du modèle uniquement |
 
 Un utilisateur peut donc : lire, lancer, arrêter et télécharger les résultats de ses propres modèles ; analyser avec un de ses modèles n'importe quel cube de ses datasets autorisés, y compris ceux d'un autre dataset que celui de l'entraînement (le nombre de bandes doit être identique, sinon le calcul s'arrête avec un message clair). Il ne peut pas : toucher au modèle d'un autre, lire un dataset non autorisé, ni lancer un calcul pendant qu'un autre tourne.
 
-Limites connues : l'arrêt d'un calcul et la lecture de la carte vérifient le modèle, pas le calcul lui-même ; comme un seul calcul tourne à la fois et que le dernier dossier est propre au modèle, le risque est faible. La carte lue est la dernière analyse faite avec ce modèle.
+Limites connues de l'autorisation : l'arrêt d'un calcul et la lecture de la carte vérifient le modèle, pas le calcul lui-même ; comme un seul calcul tourne à la fois et que le dernier dossier est propre au modèle, le risque est faible. La carte lue est la dernière analyse faite avec ce modèle.
 
 ## 5. Routes
 
@@ -145,12 +144,6 @@ Toutes les routes sauf `/health` demandent le jeton. Les réponses d'erreur ont 
 
 Dans la liste des cubes, `modele` vaut true pour le dataset d'entraînement du modèle, et `role` (`entrainement`, `validation` ou `test`) n'est donné que pour les cubes de ce dataset. L'état et le résultat d'une analyse ne passent pas par une route : Streamlit les lit dans MongoDB (collection `jobs`) et dans `status.json`.
 
-### Analyse d'un patch (conservée, plus utilisée par l'interface)
-
-| Route | Corps | Réponse | Erreurs |
-|---|---|---|---|
-| POST /predire_patch | `DemandePatch` | 200 : score, seuil, prédiction (NORMAL ou ANORMAL), label réel, image et carte d'anomalie | 401, 403, 404, 422 |
-
 ## 6. Schémas des demandes
 
 **DemandeEvaluation** (facultatif)
@@ -166,18 +159,6 @@ Dans la liste des cubes, `modele` vaut true pour le dataset d'entraînement du m
 | dataset | texte | 1 à 300 caractères, sans `..`. Nom tel que la liste des cubes le donne ; comparé aux datasets autorisés. |
 | split | texte | `train`, `val` ou `test` (défaut `test`). |
 | nom_cube | texte | 1 à 200 caractères : lettres, chiffres, `_`, `-`, `.`, espaces et parenthèses ; pas de `/`, pas de `..`. |
-
-**DemandePatch**
-
-| Champ | Type | Règle |
-|---|---|---|
-| run_id | texte | Identifiant du run MLflow. |
-| dataset | texte | Doit correspondre au dataset du modèle. |
-| split | texte | `train`, `val` ou `test` (défaut `test`). |
-| format_patches | texte | Lettres, chiffres et `_` seulement (par exemple `w1_h100_sl1_sc100`). |
-| fraction | entier | 1 à 100, 100 par défaut. |
-| index | entier | Supérieur ou égal à 0 : ligne du patch dans le CSV. |
-| seuil | décimal | Facultatif. Sans lui, l'API prend le seuil enregistré avec le modèle. |
 
 **État d'un calcul** (non renvoyé par l'API, lu par Streamlit dans `status.json`) : `state` (`starting`, `running`, `done`, `error`), `traites` et `total` pour la progression, et un dictionnaire `resultat` à la fin. Pour un cube : nombre de patches, nombre de patches anormaux, seuil, taille du cube, pixels non analysés, présence d'un masque, métriques (si masque) et durée.
 
@@ -231,8 +212,9 @@ La carte superpose à la photo RGB : un remplissage bleu ciel pour les zones dé
 - **Un seul calcul à la fois**, tous types confondus (seuil, test, cube), garanti par un verrou dans l'API et par la création du job au même moment. Cela suppose un seul processus uvicorn.
 - **États d'un job** : `en cours`, puis `termine`, `erreur`, `annule` (arrêt demandé) ou `interrompu` (l'API s'est arrêtée).
 - **Arrêt** : l'utilisateur demande l'arrêt ; le fil de surveillance (vérification toutes les 2 secondes) arrête le processus (arrêt poli, puis forcé après 8 secondes).
-- **Réglages** (`.env`) : `EVALUATION_NB_THREADS` (4 par défaut) et `EVALUATION_NB_WORKERS` (4 par défaut).
+- **Réglages** (`.env`) : `EVALUATION_NB_THREADS` (4 par défaut) et `EVALUATION_NB_WORKERS` (4 par défaut). Ils ne concernent que le service `api`.
 - **Durées mesurées** : environ 12 minutes pour le seuil et pour le test (environ 9000 patches), 7 min 52 s pour un cube de 9000 patches dans le conteneur avec 4 threads.
+- **Le worker** (patching, entraînement, GPU) ne traite plus aucun job d'évaluation : un ancien job d'évaluation resté dans sa file passerait en erreur ("Type de job inconnu").
 
 ## 9. Codes de réponse
 

@@ -1,8 +1,9 @@
 """
 worker.py
 
-Le "worker" exécute les traitements lourds (patching, entraînement et
-évaluation d'un modèle) à la place de l'application Streamlit.
+Le "worker" exécute les traitements lourds (patching et entraînement) à la
+place de l'application Streamlit. (Le seuil, le test et l'analyse d'un cube sont
+faits par l'API, sur le processeur : voir api/calculs.py.)
 
 Comment ça marche :
   1. L'application dépose une demande (un "job") dans la collection MongoDB
@@ -13,9 +14,8 @@ Comment ça marche :
      du script, et une éventuelle demande d'arrêt de l'utilisateur.
   4. À la fin, le worker note l'état final du job dans MongoDB.
 
-Les scripts eux-mêmes (data_utils.py, fastflow_mlflow.py et
-evaluer_mlflow.py) écrivent leur avancement dans des fichiers JSON, que
-l'application lit.
+Les scripts eux-mêmes (data_utils.py et fastflow_mlflow.py) écrivent leur
+avancement dans des fichiers JSON, que l'application lit.
 
 Lancement (depuis la racine du projet, avec le même environnement Python
 que celui de l'application, plus les bibliothèques d'apprentissage) :
@@ -59,11 +59,6 @@ from modules.apprentissage.gestion_entrainement import (
     ecrire_json,
     lire_json,
 )
-from modules.apprentissage.gestion_evaluation import (
-    DOSSIER_EVALUATIONS,
-    NOM_JOURNAL,
-    SCRIPT_EVALUATION,
-)
 from modules.etat_gpus import (
     NOM_COLLECTION_ETAT_WORKER,
     interroger_gpus,
@@ -75,7 +70,6 @@ from modules.jobs import (
     INTERROMPU,
     TERMINE,
     TYPE_ENTRAINEMENT,
-    TYPE_EVALUATION,
     TYPE_PATCHING,
     arret_est_demande,
     get_jobs_collection,
@@ -362,79 +356,6 @@ def noter_arret_entrainement(job: dict):
 
 
 # ---------------------------------------------------------------------------
-# Préparation de l'évaluation d'un modèle
-# ---------------------------------------------------------------------------
-
-def lancer_evaluation_job(job: dict):
-    """
-    Lance le script d'évaluation (étape "seuil" ou "test") pour ce job.
-
-    Paramètres attendus dans job["parametres"] :
-        run_id        : identifiant du run MLflow qui contient le modèle
-        etape         : "seuil" ou "test"
-        fraction_test : fraction du CSV test en pourcentage (étape "test")
-    Le numéro du GPU est lu dans job["gpu"].
-
-    Renvoie (processus, infos), où infos est un dictionnaire à enregistrer
-    dans le job (dossier de l'évaluation et journal).
-    """
-    parametres = job["parametres"]
-    gpu = job.get("gpu")
-    if gpu is None:
-        raise ValueError("Aucun GPU n'a été choisi pour l'évaluation.")
-
-    # Le script enregistre ses résultats dans le serveur MLflow
-    demarrer_mlflow()
-
-    # Un dossier par évaluation, par exemple 20261202_143015_seuil
-    nom = datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + parametres["etape"]
-    dossier = DOSSIER_EVALUATIONS / nom
-    dossier.mkdir(parents=True)
-
-    # Ce fichier est lu par le script : le modèle, l'étape et la fraction du test
-    ecrire_json(dossier / "config.json", {
-        "run_id": parametres["run_id"],
-        "etape": parametres["etape"],
-        "fraction_test": parametres.get("fraction_test"),
-        "gpu": gpu,
-        "utilisateur": job.get("utilisateur", "inconnu"),
-    })
-    ecrire_json(dossier / "status.json", {
-        "state": "starting",
-        "run_id": parametres["run_id"],
-        "etape": parametres["etape"],
-    })
-
-    # Le script ne voit que le GPU choisi
-    fichier_journal = dossier / NOM_JOURNAL
-    processus = lancer_processus(
-        [sys.executable, str(SCRIPT_EVALUATION), "--dossier", str(dossier)],
-        fichier_journal,
-        environnement_pour_gpu(gpu),
-    )
-    return processus, {"dossier": str(dossier), "journal": str(fichier_journal)}
-
-
-def noter_arret_evaluation(job: dict):
-    """
-    Après un arrêt demandé : met à jour status.json (lu par l'interface).
-
-    Contrairement à un entraînement, il n'y a pas de run MLflow à clôturer :
-    l'évaluation écrit dans le run de l'entraînement, qui est déjà terminé.
-    """
-    dossier = job.get("dossier")
-    if not dossier:
-        return
-    dossier = Path(dossier)
-
-    statut = lire_json(dossier / "status.json") or {}
-    ecrire_json(
-        dossier / "status.json",
-        {**statut, "state": "stopped", "updated_at": datetime.now().isoformat()},
-    )
-
-
-# ---------------------------------------------------------------------------
 # Surveillance et exécution d'un job
 # ---------------------------------------------------------------------------
 
@@ -480,8 +401,6 @@ def executer_job(collection, job: dict):
             processus, infos = lancer_patching_job(job)
         elif job["type"] == TYPE_ENTRAINEMENT:
             processus, infos = lancer_entrainement_job(job)
-        elif job["type"] == TYPE_EVALUATION:
-            processus, infos = lancer_evaluation_job(job)
         else:
             raise ValueError(f"Type de job inconnu : {job['type']}")
     except Exception as erreur:
@@ -506,8 +425,6 @@ def executer_job(collection, job: dict):
     if resultat == ANNULE:
         if job["type"] == TYPE_PATCHING:
             noter_annulation_patching(job)
-        elif job["type"] == TYPE_EVALUATION:
-            noter_arret_evaluation(job)
         else:
             noter_arret_entrainement(job)
         terminer_job(collection, job_id, ANNULE, "Arrêté à la demande de l'utilisateur.")

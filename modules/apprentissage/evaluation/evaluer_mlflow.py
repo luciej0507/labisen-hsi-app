@@ -1,5 +1,5 @@
 """
-Évaluation d'un modèle entraîné (HSI, anomalib), lancée par le worker.
+Évaluation d'un modèle entraîné (HSI, anomalib), lancée par l'API.
 
 Utilisation : python evaluer_mlflow.py --dossier <dossier_de_l_evaluation>
 
@@ -13,7 +13,7 @@ Le dossier de l'évaluation contient config.json, écrit par l'application :
                     100 par défaut)
 
 Le script y écrit status.json (état lu par Streamlit). Son journal (print) est
-écrit par le worker dans un fichier.
+écrit par l'API dans un fichier.
 
 Deux étapes, lancées séparément :
 
@@ -27,12 +27,12 @@ Deux étapes, lancées séparément :
             scores bruts et les figures (ROC, précision-rappel, matrice de
             confusion).
 
-Le GPU est choisi par le worker avec la variable CUDA_VISIBLE_DEVICES : le
-script ne voit donc qu'un seul GPU, toujours numéroté 0. Le worker met aussi la
-racine du projet dans PYTHONPATH (pour les "import modules...").
+L'API lance le script sans GPU (variable CUDA_VISIBLE_DEVICES vide) : le calcul
+se fait sur le processeur. Elle met aussi la racine du projet dans PYTHONPATH
+(pour les "import modules...").
 
 Le script se termine par une erreur (code de sortie différent de 0) si
-l'évaluation échoue : le worker note alors le job en erreur.
+l'évaluation échoue : l'API note alors le job en erreur.
 """
 
 import argparse
