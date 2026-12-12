@@ -4,7 +4,7 @@ modules/apprentissage/evaluation/mlflow_run.py
 Lecture et écriture des résultats d'évaluation dans un run MLflow.
 
 Les résultats sont enregistrés dans le run du modèle : ils suivent donc le
-modèle. Le worker les écrit, l'API les lit.
+modèle. Le script lancé par l'API les écrit, l'API les lit.
 
 Ce qui est enregistré dans le run :
   - onglet "Metrics" : le seuil (seuil_optimal, seuil_f1, seuil_precision,
@@ -72,7 +72,7 @@ def lire_seuil_stocke(run_id: str):
 
 def lire_evaluation_stockee(run_id: str) -> dict:
     """
-    Renvoie tout ce que le worker a enregistré dans le run : le seuil et les
+    Renvoie tout ce que le script d'évaluation a enregistré dans le run : le seuil et les
     métriques du test.
 
     Dictionnaire renvoyé :

@@ -1,5 +1,5 @@
 """
-tests/evaluation/test_evaluer_mlflow.py : tests du script lancé par le worker
+tests/evaluation/test_evaluer_mlflow.py : tests du script lancé par l'API
 (modules/apprentissage/evaluation/evaluer_mlflow.py).
 
 Aucun modèle, aucun GPU et aucun serveur MLflow : le calcul des scores et tout

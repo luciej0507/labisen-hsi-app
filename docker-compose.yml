@@ -99,7 +99,7 @@ services:
       mongo:
         condition: service_healthy
 
-  # --- Worker (patching, entraînement et évaluation) ---------------------------------
+  # --- Worker (patching et entraînement) ---------------------------------
   worker:
     # Construit l'image "ml" du Dockerfile (avec torch, anomalib...)
     build:
@@ -122,9 +122,6 @@ services:
       # Rend visibles dans le container les GPU et la commande nvidia-smi
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
-      # Nombre de processus qui lisent les patches en parallèle pendant le
-      # calcul du seuil et du test (page Inférence)
-      EVALUATION_NB_WORKERS: ${EVALUATION_NB_WORKERS:-4}
     volumes:
       - ${DATASETS_PATH}:${DATASETS_PATH}
       - ${DONNEES_APP_PATH}/entrainements:${DONNEES_APP_PATH}/entrainements
